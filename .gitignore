@@ -1,0 +1,7 @@
+/target/
+/rc-*.png
+*.mp4
+*.part
+*.log
+rust.json
+setari.json

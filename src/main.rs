@@ -1,0 +1,18 @@
+#![cfg_attr(not(test), windows_subsystem = "windows")]
+mod audio;
+mod config;
+mod draw;
+mod files;
+mod gpu;
+mod lang;
+mod player;
+mod ring;
+mod session;
+mod startup;
+#[cfg(test)]
+mod tests;
+mod ui;
+mod view;
+fn main() {
+    ui::run();
+}
