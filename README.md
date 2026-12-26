@@ -1,40 +1,37 @@
-# Reclip 2 · Rust · Windows 10 x64
+# Reclip — Instant replay for Windows 10
 
-[English instructions](README.en.md) · [Descărcări / Downloads](https://github.com/sebastianmeet/Reclip/releases)
+Press **F8** to save the last **15 seconds to 10 minutes** of gameplay as an MP4. Reclip keeps a rolling history in memory, so you can decide what to save after it happens.
 
-În **Setări**, apasă **Română / English** pentru a schimba limba. Aplicația păstrează alegerea. Profilurile noi pornesc în engleză, iar cele existente rămân în română.
+[**Download for Windows 10 x64**](https://github.com/sebastianmeet/Reclip/releases/latest/download/Reclip-Rust-Windows10-x64.zip) · [Release notes](https://github.com/sebastianmeet/Reclip/releases) · [Ghid în română](README.ro.md)
 
-## Pornire, tray și sunet
+![Reclip Home showing a 10-minute replay at 1080p and 60 FPS, with system audio enabled and the microphone off](assets/reclip-home.png)
 
-- **Pornește captura cu Windows** înregistrează aplicația pentru utilizatorul curent. La autentificare, Reclip pornește lângă ceas și începe să captureze întregul ecran selectat și sursele audio activate. Alege un folder permanent înainte de activare. Dacă muți aplicația, reactivează opțiunea în noul folder.
-- **X** sau **Alt+F4** ascunde fereastra. Captura activă continuă. Pentru închidere completă: clic dreapta pe pictograma de lângă ceas → **Ieșire**.
-- **Sunet la salvare** folosește sunetul informativ Windows după salvarea cu succes a unui clip sau decupaj. Este independent de notificarea vizuală. Sunetul poate apărea într-o captură ulterioară dacă înregistrezi sunetul sistemului.
+## Save your first clip
 
-## Primul clip
+1. Extract the ZIP to a permanent folder. Keep the `tools` folder beside `Reclip.exe` so Reclip can find FFmpeg.
+2. Open `Reclip.exe`. Select **Settings → English / Română** to switch languages. New profiles default to English. Existing Romanian profiles retain their language and shortcut.
+3. Choose your display, replay length (15 seconds to 10 minutes), audio and shortcut. Leave **Encoder** on **Automatic** for hardware acceleration.
+4. Select **Start capture**. Press the shortcut shown next to **Save clip** (F8 on a fresh profile). If the buffer is still filling, Reclip saves the available portion. Capture continues during export.
+5. Open **Clips** to replay your recording. Set **Start** and **End**, then choose **Save trim** to create a shorter copy.
 
-1. Extrage arhiva completă și deschide `Reclip.exe`. Păstrează folderul `tools` lângă executabil.
-2. În **Setări**, verifică ecranul înregistrat, sunetul și scurtătura. Pentru accelerare video, lasă **Codificator → Automat**.
-3. Apasă **Pornește captura**, apoi minimizează fereastra. Joacă-te și apasă combinația afișată lângă **Salvează clip** când vrei să păstrezi ultimele secunde.
-4. Dă dublu clic pe pictograma verde de lângă ceas. Găsești clipurile în **Clipuri → Deschide folderul**. Meniul pictogramei, deschis cu clic dreapta, oferă și comenzile de pornire, oprire și salvare.
+## Background operation
 
-Dacă ai folosit prima versiune, Reclip 2 citește la început preferințele din `%LOCALAPPDATA%\Reclip\setari.json`. Modificările ulterioare sunt salvate separat în `rust.json`. Clipurile existente din folderul selectat rămân accesibile. La prima utilizare pe un sistem fără setări, valorile inițiale sunt F8, 30 de secunde, 60 FPS, sunetul sistemului activat și microfonul oprit.
+- **Start capture at sign-in** starts Reclip in the system tray and captures your selected display and enabled audio sources when you sign in. It applies to your Windows account. Disable it before moving or deleting the app, then re-enable it from the new location if needed.
+- **X** and **Alt+F4** hide the window and keep capture running. Double-click the tray icon to restore it. Right-click to start or stop capture, save a clip, open the folder or **Exit**.
+- **Play sound on save** plays a short [confirmation chime](assets/saved.wav) after a successful clip or trim export. It works independently of visual notifications. System audio capture can include this sound in later clips.
 
-## Ce se înregistrează
+## Privacy and storage
 
-- Captura începe manual sau la autentificare dacă opțiunea este activă și include **întregul ecran ales**, inclusiv notificările și ferestrele vizibile. Sunetul sistemului include toate aplicațiile care folosesc ieșirea audio implicită. Microfonul implicit este opțional. Cele două surse sunt mixate într-o singură pistă stereo.
-- Aplicația păstrează în memorie un interval mobil. În **Setări → Durată clip** poți alege 15, 30 sau 45 de secunde, 1 minut, 1 minut și 30 de secunde, 2 minute, 5 minute sau 10 minute. Dacă apeși scurtătura înainte să se strângă întreaga durată, se salvează partea disponibilă. Captura continuă în timpul salvării.
-- Oprirea capturii, blocarea Windows sau închiderea aplicației șterge istoricul nesalvat. Minimizarea îl păstrează.
-- Clipurile sunt fișiere MP4 locale cu video H.264 și audio AAC când este activat. Fișierul poate include cadre anterioare începutului vizibil, necesare decodării primului grup de imagini. Pentru a îndepărta complet o secvență privată exportă un decupaj.
-- Sunetul este mixat în memorie și trimis direct la export. Reclip nu scrie fișiere audio intermediare și nu trimite clipurile pe internet.
+Reclip captures the entire selected display, including notifications. System audio includes other apps on the default output. The optional microphone is mixed into the same stereo track. Stop capture before viewing sensitive material. Stopping capture, locking Windows or exiting clears unsaved history. Start capture again after unlocking.
 
-## Redare și decupare
+Clips stay local in `%USERPROFILE%\Videos\Reclip` by default. **Clips → Open folder** opens the selected location. Original MP4 files can contain hidden frames before the visible start for decoding. Trim to remove sensitive frames. Delete sends files to the Recycle Bin.
 
-Deschide un clip. Apasă pe bara de redare și alege **Început**, apoi repetă pentru **Sfârșit** și apasă **Salvează decupaj**. Se creează o copie, iar originalul rămâne intact. Folosește `Spațiu` pentru pauză și `Esc` pentru a reveni la bibliotecă.
+At 12 Mbps, ten minutes of video can use about 900 MB of RAM plus 115 MB for system audio and additional application and driver memory. Shorter replays and lower bitrates reduce memory use. Settings are in `%LOCALAPPDATA%\Reclip\rust.json`.
 
-## Performanță
+## Requirements
 
-- În modul Automat, Reclip încearcă mai întâi Desktop Duplication, procesare Direct3D 11 și codificare hardware Media Foundation. Dacă vezi `AMD · D3D11`, cadrele video sunt convertite și codificate pe placa grafică. În acest mod FFmpeg este folosit pentru export, miniaturi și decupaje.
-- Dacă accelerarea nativă nu este disponibilă, Reclip încearcă un encoder prin FFmpeg, apoi x264 pe procesor. Un codificator selectat manual pornește direct calea FFmpeg.
-- La 12 Mbps, 120 de secunde de video pot ocupa aproximativ 180 MB de RAM, iar 10 minute aproximativ 900 MB (858,6 MiB video într-un test cu mișcare sintetică; clipul MP4 rezultat a avut circa 875 MiB). Adaugă audio (circa 115 MB pentru sunetul sistemului sau 175 MB cu microfonul pornit), aplicația și resursele driverului. Consumul variază în funcție de conținut; pe un desktop aproape static este mult mai mic. Pentru consum mai mic, selectează o durată mai scurtă, 720p sau 30 FPS.
-- Dacă jocul nu apare în clip, încearcă modul fereastră fără margini. Unele jocuri în ecran complet exclusiv și materialele protejate pot bloca înregistrarea. După o schimbare de ecran, rezoluție sau dispozitiv audio, verifică setările și repornește captura.
-- Cerințe: Windows 10 x64, versiunea 1809 sau mai nouă, componentele media Windows și un driver video actualizat. Ediția N necesită Media Feature Pack. Aplicația este nesemnată digital. Nu necesită instalarea Rust sau .NET.
+Reclip requires Windows 10 x64 version 1809 or newer with Windows media components and a suitable graphics driver. Try borderless windowed mode if exclusive fullscreen capture fails. Windows N requires the Media Feature Pack. The executable is unsigned.
+
+## Build
+
+Use stable Rust for `x86_64-pc-windows-gnu` and `windres`. Set `RUSTFLAGS` to `-Clink-self-contained=yes -Clinker=rust-lld`, then run `cargo build --release --locked`. Run `package.ps1 -Ffmpeg <path-to-Gyan-bin\ffmpeg.exe>` to include FFmpeg and license notices. See [development notes](DEVELOPMENT.md) for test commands.

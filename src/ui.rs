@@ -41,6 +41,29 @@ const CLASS: &str = "Reclip.Rust.Win10";
 const CLASS: &str = "Reclip.Rust.Win10.Test";
 const TITLE: &str = "Reclip";
 
+// WinMM keeps the in-memory WAV alive for asynchronous playback.
+fn play_saved() -> bool {
+    use windows_sys::Win32::Media::Audio::*;
+    const WAV: &[u8] = include_bytes!("../assets/saved.wav");
+    #[repr(align(4))]
+    struct Sound([u8; WAV.len()]);
+    static CHIME: Sound = Sound(*include_bytes!("../assets/saved.wav"));
+    unsafe {
+        PlaySoundW(
+            CHIME.0.as_ptr().cast(),
+            null_mut(),
+            SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+        ) != 0
+    }
+}
+
+#[test]
+#[ignore]
+fn save_chime() {
+    assert!(play_saved());
+    thread::sleep(std::time::Duration::from_millis(550));
+}
+
 #[derive(Copy, Clone, PartialEq, Debug)]
 pub enum Action {
     NoneYet,
@@ -388,20 +411,8 @@ impl App {
                     }
                     match r {
                         Ok(_) => {
-                            if self.settings.save_sound {
-                                use windows_sys::Win32::Media::Audio::*;
-                                unsafe {
-                                    let played = PlaySoundW(
-                                        wide("SystemAsterisk").as_ptr(),
-                                        null_mut(),
-                                        SND_ALIAS | SND_ASYNC,
-                                    );
-                                    if played == 0 {
-                                        log("PlaySoundW failed");
-                                    }
-                                    #[cfg(test)]
-                                    println!("Save sound accepted: {}", played != 0);
-                                }
+                            if self.settings.save_sound && !play_saved() {
+                                log("PlaySoundW failed");
                             }
                             if self.settings.notify || is_trim {
                                 self.message(if is_trim {

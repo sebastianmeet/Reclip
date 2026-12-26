@@ -20,8 +20,8 @@ if (!$SkipBuild) {
 }
 New-Item -Force -ItemType Directory $tools,$legal | Out-Null
 Copy-Item (Join-Path $PSScriptRoot 'target\release\reclip.exe') (Join-Path $out 'Reclip.exe') -Force
-Copy-Item (Join-Path $PSScriptRoot 'README.md') (Join-Path $out 'Instructiuni.txt') -Force
-Copy-Item (Join-Path $PSScriptRoot 'README.en.md') (Join-Path $out 'Instructions.txt') -Force
+Copy-Item (Join-Path $PSScriptRoot 'README.ro.md') (Join-Path $out 'Instructiuni.txt') -Force
+Copy-Item (Join-Path $PSScriptRoot 'README.md') (Join-Path $out 'Instructions.txt') -Force
 Copy-Item $Ffmpeg (Join-Path $tools 'ffmpeg.exe') -Force
 Copy-Item (Join-Path $ffroot 'LICENSE') (Join-Path $legal 'FFmpeg-GPLv3.txt') -Force
 Copy-Item (Join-Path $ffroot 'README.txt') (Join-Path $legal 'FFmpeg-source-and-config.txt') -Force
@@ -50,7 +50,7 @@ if (!$NoZip) {
     tar.exe -a -cf $zip -C $root Reclip-Rust/Reclip.exe Reclip-Rust/Instructiuni.txt Reclip-Rust/Instructions.txt Reclip-Rust/tools/ffmpeg.exe Reclip-Rust/licenses
     if ($LASTEXITCODE) { throw 'Could not package the application' }
     $project = Split-Path $PSScriptRoot -Leaf
-    tar.exe -a -cf $sources -C $root "$project/src" "$project/assets" "$project/build.rs" "$project/Cargo.toml" "$project/Cargo.lock" "$project/README.md" "$project/README.en.md" "$project/DEVELOPMENT.md" "$project/package.ps1"
+    tar.exe -a -cf $sources -C $root "$project/src" "$project/assets" "$project/build.rs" "$project/Cargo.toml" "$project/Cargo.lock" "$project/README.md" "$project/README.ro.md" "$project/DEVELOPMENT.md" "$project/package.ps1"
     if ($LASTEXITCODE) { throw 'Could not package the source' }
     Get-FileHash -Path $zip,$sources -Algorithm SHA256
 }

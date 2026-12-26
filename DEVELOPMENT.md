@@ -1,8 +1,8 @@
-# Compilare pentru Windows 10 x64
+# Building Reclip for Windows 10 x64
 
-Proiectul folosește Rust stable `x86_64-pc-windows-gnu`, `rust-lld` și `windres` pentru pictogramă și manifest. Pentru pachetul complet se folosește distribuția [Gyan FFmpeg Essentials](https://www.gyan.dev/ffmpeg/builds/) pentru Windows x64, cu `bin\ffmpeg.exe`, `LICENSE` și `README.txt`. FFmpeg 9.1 a fost folosit la împachetare.
+Use stable Rust with the `x86_64-pc-windows-gnu` toolchain, `rust-lld` and `windres`. For packaging, extract [Gyan FFmpeg Essentials](https://www.gyan.dev/ffmpeg/builds/) with its `bin\ffmpeg.exe`, `LICENSE` and `README.txt` intact. The Windows package uses FFmpeg 9.1.
 
-Din directorul `rust`, cu `cargo`, `windres` și `ffmpeg` în PATH:
+From the repository root, with Cargo, windres and FFmpeg on `PATH`:
 
 ```powershell
 $env:RUSTUP_TOOLCHAIN = "stable-x86_64-pc-windows-gnu"
@@ -12,11 +12,11 @@ cargo test --release --locked
 .\package.ps1 -Ffmpeg (Get-Command ffmpeg.exe).Source
 ```
 
-`package.ps1` creează directorul `Reclip-Rust` și două arhive în directorul de deasupra proiectului: aplicația pentru utilizator și sursele Rust. Pentru rulare locală pornește `Reclip-Rust\Reclip.exe`. Acest executabil caută `tools\ffmpeg.exe` lângă el; testele pot folosi FFmpeg din PATH.
+Set `WINDRES` to an absolute path if your resource compiler has a different name. The packaging script reads license notices from `CARGO_HOME` and `RUSTUP_HOME`. It creates `Reclip-Rust` and application and source ZIPs in the parent directory. Run `Reclip-Rust\Reclip.exe` with `tools\ffmpeg.exe` in place. Review GPL redistribution requirements, including access to corresponding FFmpeg source, before distributing the package.
 
-Pentru `windres` cu nume diferit poți seta `$env:WINDRES` la calea absolută. `package.ps1` folosește `CARGO_HOME` și `RUSTUP_HOME` pentru notificările de licență. Verifică cerințele de redistribuire GPL, inclusiv furnizarea surselor corespunzătoare FFmpeg, înaintea publicării unei distribuții.
+## Optional tests
 
-Testele hardware opționale se rulează individual. `hardware_pattern` verifică un semnal roșu/verde generat local, codificarea hardware, exportul, miniatura și decuparea. `ui_session` folosește un profil temporar cu aceeași imagine de test și fără sunet de pe PC. `bench_desktop` folosește ecranul principal și ieșirea audio reală pentru o probă scurtă în memorie, fără export. `full_replay_motion` deplasează zona de încadrare pe o textură generată pentru test, apoi salvează ultimele 120 de secunde în timp ce codificarea continuă. Durata se poate schimba prin `RECLIP_TEST_SECONDS`, de exemplu `600` pentru 10 minute. Acest test folosește un ton sintetic, fără acces la conținutul ecranului sau la dispozitivele audio.
+Run these separately with the hardware encoder free:
 
 ```powershell
 cargo test --release -- --ignored hardware_pattern --nocapture
@@ -25,22 +25,26 @@ cargo test --release -- --ignored bench_desktop --nocapture
 cargo test --release -- --ignored full_replay_motion --nocapture
 ```
 
-## Măsurare locală
+- `hardware_pattern` encodes a red and green test frame and verifies export, thumbnail generation and trimming.
+- `ui_session` uses a temporary profile, synthetic video and no audio input. It checks tray capture, saving, playback, trimming and language selection.
+- `bench_desktop` captures the primary display and system audio briefly in memory without exporting.
+- `full_replay_motion` moves a synthetic texture on the GPU and exports the last 120 seconds with synthetic audio. Set `$env:RECLIP_TEST_SECONDS = "600"` for ten minutes. This test uses neither the desktop nor audio devices.
 
-Sistem: Windows 10 Pro 22H2, Ryzen 5 2600 (12 procesoare logice), Radeon RX 580. Ecranul principal a fost aproape static, la 1920 × 1080. Captura a fost configurată pentru 60 FPS și 12 Mbps. Probele au rulat pe rând, fără exportul desktopului.
+## Local measurements
 
-| Probă | CPU mediu din totalul sistemului | Video comprimat în RAM după circa 12 s |
+Windows 10 Pro 22H2, Ryzen 5 2600 (12 logical processors), Radeon RX 580, 1920 × 1080 at 60 FPS and 12 Mbps. CPU percentages divide process CPU time by elapsed time and the logical processor count. The desktop was nearly static. Each sample lasted about ten seconds after 2.5 seconds of startup.
+
+| Desktop test | Average CPU | Compressed video in RAM after ~12 s |
 | --- | ---: | ---: |
-| Comanda de captură a versiunii 1, cu ieșirea în NUL | 10,21% | — |
-| Motor Rust, D3D11, rată constantă | 0,25% | 17,5 MiB |
-| Motor Rust, D3D11, rată variabilă | 0,07% | 3,5 MiB |
+| Version 1 FFmpeg capture to NUL | 10.21% | — |
+| Rust D3D11 engine, constant bitrate | 0.25% | 17.5 MiB |
+| Rust D3D11 engine, variable bitrate | 0.07% | 3.5 MiB |
 
-CPU = diferența timpului de procesor al procesului, împărțită la timpul real și la numărul de procesoare logice, înmulțită cu 100. Interval de măsurare: aproximativ 10 secunde după 2,5 secunde de inițializare. Pentru versiunea 1 s-a măsurat procesul FFmpeg; pentru versiunea 2 s-a măsurat testul motorului de captură cu sunetul sistemului, fără interfață. Motorul a furnizat 60 de cadre codificate pe secundă, inclusiv repetarea ultimului cadru pe desktopul static. Dimensiunea video din tabel exclude audio, alocările driverului și restul memoriei procesului.
+The engine tests included system audio and excluded the UI. The encoder repeated the last frame on a static desktop. Video memory figures exclude audio, driver resources and other allocations. In a separate tray test with system audio, the packaged application averaged 0.61% CPU. Its working set grew from 19.9 MiB before capture to 73.2 MiB during capture.
 
-Aplicația finală `Reclip-Rust\Reclip.exe`, redusă în tavă, a folosit 0,61% CPU în 10 secunde de captură la 1080p60 și 12 Mbps pe același desktop aproape static. Working set: 19,9 MiB înainte de pornire și 73,2 MiB în timpul capturii, cu sunetul sistemului, fără joc și fără salvare pe disc.
+| Synthetic motion | FPS | CPU | H.264 in RAM | Export time | Visible frames |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2 minutes | 60.00 | 0.28% | 172 MiB | 2.22 s | 7,200 |
+| 10 minutes | 60.00 | 0.25% | 858.6 MiB | 23.21 s | 36,000 |
 
-O probă cu mișcare sintetică la 1080p60 (fundal texturat și cadru deplasat pe GPU), fără sunetul sistemului, a furnizat 60,00 FPS și a ocupat 0,28% CPU și 172 MiB de H.264 pentru ultimele 120 de secunde. Exportul acestor 7.200 de cadre cu un ton audio sintetic a durat 2,22 secunde și a continuat fără întreruperea capturii; toate cele 7.200 de cadre vizibile s-au decodat fără erori. Acesta este un scenariu de test, nu o măsurătoare a unui joc real.
-
-Aceeași probă cu `RECLIP_TEST_SECONDS=600`, pentru durata maximă de 10 minute, a furnizat 60,00 FPS și a ocupat 0,25% CPU și 858,6 MiB de H.264 pentru ultimele 600 de secunde. Exportul MP4 cu audio stereo sintetic a durat 23,21 secunde și a produs un fișier de 917.193.291 bytes (circa 875 MiB). `ffprobe` a numărat exact 36.000 de cadre video, 1920 × 1080 la 60 FPS, cu 600,000 s video și 600,000 s audio AAC stereo; decodarea completă cu `-xerror` s-a încheiat fără erori. Captura a continuat în timpul exportului; testul a oprit captura după 606 secunde, înainte de terminarea exportului de 23,21 secunde. Nici această probă nu folosește un joc real.
-
-Aceste probe nu măsoară impactul asupra FPS-ului unui joc. Nu s-a măsurat Attest pe acest calculator.
+Both exports decoded without errors. The ten-minute file was 917,193,291 bytes with 600 seconds each of video and stereo AAC. Capture stopped at 606 seconds, before that export finished. These tests did not measure game frame rates or compare Reclip with Attest.
