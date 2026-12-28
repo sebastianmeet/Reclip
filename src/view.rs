@@ -168,7 +168,11 @@ impl App {
                     "{}    ·    {} {}",
                     tr("Captură activă"),
                     size(bytes as u64),
-                    tr("video în RAM")
+                    tr(if self.settings.disk_cache {
+                        "video pe disc"
+                    } else {
+                        "video în RAM"
+                    })
                 ),
                 12,
                 LIME,
@@ -583,6 +587,13 @@ impl App {
         }
         for (x, y, name, val, action) in [
             (58, 568, "Include cursorul", s.cursor, Cursor),
+            (
+                58,
+                611,
+                "Istoric pe disc (SSD) în loc de RAM",
+                s.disk_cache,
+                DiskCache,
+            ),
             (592, 242, "Sunetul sistemului", s.sound, Sound),
             (592, 283, "Microfon", s.mic, Mic),
             (592, 501, "Notificare la salvare", s.notify, Notify),
@@ -601,15 +612,13 @@ impl App {
             switch(c, x + 430, y - 11, val);
         }
         c.label(
-            (58, 599, 470, 23),
-            "Se înregistrează tot ecranul selectat. Pentru jocuri, recomandăm",
-            13,
-            MUTED,
-        );
-        c.label(
-            (58, 619, 470, 22),
-            "modul fereastră fără margini.",
-            13,
+            (58, 628, 470, 22),
+            if s.disk_cache {
+                "Scriere continuă în %LOCALAPPDATA%\\Reclip\\temp-rust"
+            } else {
+                "Se înregistrează tot ecranul selectat."
+            },
+            12,
             MUTED,
         );
         c.label(
@@ -675,7 +684,7 @@ impl App {
             19,
             LIME,
         );
-        self.hit((96, 644, 855, 36), Seek);
+        self.hit((88, 644, 871, 36), Seek);
         let px = |v: f64| (v / len.max(0.001) * 855.).clamp(0., 855.) as i32;
         c.box_((96, 660, 855, 4), 2, 0x40434c);
         c.box_((96 + px(start), 660, px(end) - px(start), 4), 2, 0x87c457);

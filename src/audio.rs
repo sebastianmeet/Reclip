@@ -1,3 +1,4 @@
+use crate::storage::{Packet, Reader, Store};
 use std::{
     collections::VecDeque,
     ptr, slice,
@@ -38,10 +39,11 @@ fn to_samples(t: i64) -> i64 {
 #[derive(Clone)]
 pub struct Chunk {
     pub start: i64,
-    pub data: Arc<[i16]>,
+    pub data: Packet<i16>,
 }
 #[derive(Default)]
 pub struct Track {
+    pub store: Option<Store<i16>>,
     queue: VecDeque<Chunk>,
     next: i64,
 }
@@ -63,7 +65,10 @@ impl Track {
         }
         self.queue.push_back(Chunk {
             start,
-            data: data.into(),
+            data: match &mut self.store {
+                Some(s) => s.put(data),
+                None => Packet::Ram(data.into()),
+            },
         });
     }
     pub fn snapshot(&self) -> Vec<Chunk> {
@@ -85,12 +90,15 @@ pub fn write_mix(
     let len = (frames * RATE as u64 / fps as u64) as usize;
     const BLOCK: usize = 8192;
     let mut block = [0i16; BLOCK * 2];
-    let mut tracks = [(system, 2usize), (mic, 1usize)];
+    let mut tracks = [
+        (system, 2usize, Reader::default()),
+        (mic, 1usize, Reader::default()),
+    ];
     for offset in (0..len).step_by(BLOCK) {
         let count = BLOCK.min(len - offset);
         let pcm = &mut block[..count * 2];
         pcm.fill(0);
-        for (chunks, channels) in &mut tracks {
+        for (chunks, channels, reader) in &mut tracks {
             let channels = *channels;
             while let Some(p) = chunks.first() {
                 let pos = p.start - origin - offset as i64;
@@ -102,13 +110,14 @@ pub fn write_mix(
                 let dst = pos.max(0) as usize;
                 let n = samples.saturating_sub(src).min(count - dst);
                 if n > 0 {
+                    let samples = reader.read(&p.data)?;
                     if channels == 2 {
                         pcm[dst * 2..(dst + n) * 2]
-                            .copy_from_slice(&p.data[src * 2..(src + n) * 2]);
+                            .copy_from_slice(&samples[src * 2..(src + n) * 2]);
                     } else {
                         for (pair, &sample) in pcm[dst * 2..(dst + n) * 2]
                             .chunks_exact_mut(2)
-                            .zip(&p.data[src..src + n])
+                            .zip(&samples[src..src + n])
                         {
                             pair[0] = pair[0].saturating_add(sample);
                             pair[1] = pair[1].saturating_add(sample);

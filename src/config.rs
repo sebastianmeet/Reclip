@@ -25,6 +25,7 @@ pub struct Settings {
     pub notify: bool,
     pub english: bool,
     pub save_sound: bool,
+    pub disk_cache: bool,
     pub minimize_to_tray: bool,
     pub folder: PathBuf,
     pub virtual_key: u32,
@@ -46,6 +47,7 @@ impl Default for Settings {
             notify: true,
             english: false,
             save_sound: true,
+            disk_cache: false,
             minimize_to_tray: true,
             folder: PathBuf::from(env::var_os("USERPROFILE").unwrap_or_default())
                 .join("Videos")

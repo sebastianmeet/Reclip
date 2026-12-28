@@ -9,6 +9,7 @@ mod player;
 mod ring;
 mod session;
 mod startup;
+mod storage;
 #[cfg(test)]
 mod tests;
 mod ui;

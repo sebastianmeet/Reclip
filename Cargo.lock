@@ -138,8 +138,9 @@ dependencies = [
 
 [[package]]
 name = "reclip"
-version = "2.2.1"
+version = "2.3.0"
 dependencies = [
+ "bytemuck",
  "memchr",
  "png",
  "serde",

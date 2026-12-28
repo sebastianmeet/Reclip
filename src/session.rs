@@ -4,6 +4,7 @@ use crate::{
     files::{engine, Replay},
     gpu::{self, Screen},
     ring::{AnnexB, Ring},
+    storage::{Failed, Store},
 };
 use std::{
     io::Read,
@@ -36,12 +37,25 @@ impl Session {
             mic: Default::default(),
             mode: Default::default(),
         };
+        let stopped = session.stopped.clone();
+        let alert = notify.clone();
+        let failed: Failed = Arc::new(move || {
+            if !stopped.swap(true, Ordering::AcqRel) {
+                alert("Captura s-a oprit. Verifică discul sau selectează RAM.".into());
+            }
+        });
+        if s.disk_cache {
+            session.video.lock().unwrap().store = Some(Store::new(2 << 20, failed.clone()));
+        }
         for (mic, enabled, source) in [
             (false, s.sound, &session.audio),
             (true, s.mic, &session.mic),
         ] {
             if !enabled {
                 continue;
+            }
+            if s.disk_cache {
+                source.lock().unwrap().store = Some(Store::new(512 << 10, failed.clone()));
             }
             let stop = session.stopped.clone();
             let source = source.clone();
@@ -66,6 +80,13 @@ impl Session {
         let stop = session.stopped.clone();
         let mode = session.mode.clone();
         session.workers.push(thread::spawn(move || {
+            let reset = || {
+                let mut ring = Ring::new(s.seconds, s.fps, s.mbps);
+                if s.disk_cache {
+                    ring.store = Some(Store::new(2 << 20, failed.clone()));
+                }
+                *video.lock().unwrap() = ring;
+            };
             let native = s.encoder == "Automat";
             let preferred = if native { screen.encoder() } else { &s.encoder };
             if native {
@@ -96,7 +117,7 @@ impl Session {
                         log(&format!("D3D11: {err}"));
                     }
                     let had_video = video.lock().unwrap().seconds() > 1.;
-                    *video.lock().unwrap() = Ring::new(s.seconds, s.fps, s.mbps);
+                    reset();
                     if !had_video || attempt == 2 {
                         break;
                     }
@@ -134,7 +155,7 @@ impl Session {
                 if stop.load(Ordering::Acquire) {
                     return;
                 }
-                *video.lock().unwrap() = Ring::new(s.seconds, s.fps, s.mbps);
+                reset();
             }
             stop.store(true, Ordering::Release);
             notify("Nu am putut continua captura. Verifică ecranul și driverul video.".into());

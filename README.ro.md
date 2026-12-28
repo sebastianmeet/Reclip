@@ -22,10 +22,18 @@ Dacă ai folosit prima versiune, Reclip 2 citește la început preferințele din
 ## Ce se înregistrează
 
 - Captura începe manual sau la autentificare dacă opțiunea este activă și include **întregul ecran ales**, inclusiv notificările și ferestrele vizibile. Sunetul sistemului include toate aplicațiile care folosesc ieșirea audio implicită. Microfonul implicit este opțional. Cele două surse sunt mixate într-o singură pistă stereo.
-- Aplicația păstrează în memorie un interval mobil. În **Setări → Durată clip** poți alege 15, 30 sau 45 de secunde, 1 minut, 1 minut și 30 de secunde, 2 minute, 5 minute sau 10 minute. Dacă apeși scurtătura înainte să se strângă întreaga durată, se salvează partea disponibilă. Captura continuă în timpul salvării.
+- Aplicația păstrează pe disc sau în RAM un interval mobil. În **Setări → Durată clip** poți alege 15, 30 sau 45 de secunde, 1 minut, 1 minut și 30 de secunde, 2 minute, 5 minute sau 10 minute. Dacă apeși scurtătura înainte să se strângă întreaga durată, se salvează partea disponibilă. Captura continuă în timpul salvării.
 - Oprirea capturii, blocarea Windows sau închiderea aplicației șterge istoricul nesalvat. Minimizarea îl păstrează.
 - Clipurile sunt fișiere MP4 locale cu video H.264 și audio AAC când este activat. Fișierul poate include cadre anterioare începutului vizibil, necesare decodării primului grup de imagini. Pentru a îndepărta complet o secvență privată exportă un decupaj.
-- Sunetul este mixat în memorie și trimis direct la export. Reclip nu scrie fișiere audio intermediare și nu trimite clipurile pe internet.
+- Reclip mixează sunetul în blocuri mici la export. Clipurile rămân pe calculator.
+
+## Istoric pe SSD
+
+Oprește captura, deschide **Setări → Captură video → Istoric pe disc (SSD) în loc de RAM**, apoi pornește din nou captura. Profilurile noi folosesc implicit RAM.
+
+Reclip scrie segmente temporare video și audio în `%LOCALAPPDATA%\Reclip\temp-rust`, pe unitatea profilului Windows. Folderul clipurilor salvate este separat. Segmentele expirate se șterg automat când nu mai sunt necesare capturii sau unui export. Oprirea capturii eliberează istoricul nesalvat. Ștergerea nu garantează eliminarea definitivă a datelor de pe disc.
+
+La 12 Mbps susținuți cu sunet stereo, aplicația scrie aproximativ 6,1 GB pe oră, plus clipurile salvate. Păstrează spațiu liber pentru export. Dacă discul nu ține pasul, captura se oprește cu avertisment. Aplicația folosește în continuare RAM pentru procesare, index și blocurile în lucru. Windows poate păstra date în cache.
 
 ## Redare și decupare
 

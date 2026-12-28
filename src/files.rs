@@ -191,8 +191,9 @@ pub fn save(s: &Settings, clip: Replay) -> io::Result<PathBuf> {
             })
         });
         let mut pipe = BufWriter::with_capacity(131072, p.stdin.take().unwrap());
+        let mut reader = crate::storage::Reader::default();
         for packet in &v.frames {
-            pipe.write_all(packet)?;
+            pipe.write_all(reader.read(packet)?)?;
         }
         pipe.flush()?;
         drop(pipe);

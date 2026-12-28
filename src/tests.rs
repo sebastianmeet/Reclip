@@ -294,7 +294,7 @@ fn full_replay_motion() {
                     let mic = (1..seconds as i64 - 1)
                         .map(|second| audio::Chunk {
                             start: video.start * 48 / 10000 + second * 48000,
-                            data: tone.clone(),
+                            data: storage::Packet::Ram(tone.clone()),
                         })
                         .collect();
                     let file = files::save(
@@ -334,6 +334,50 @@ fn full_replay_motion() {
 
 #[test]
 #[ignore]
+fn seek_slider() {
+    let root = std::env::temp_dir()
+        .join("opencode")
+        .join(format!("rc-seek-{}", std::process::id()));
+    std::env::set_var("LOCALAPPDATA", &root);
+    std::env::set_var("RECLIP_SEEK_TEST", "1");
+    std::env::set_var("RECLIP_TEST_PATTERN", "1");
+    let cfg = config::Settings {
+        folder: root.join("clips"),
+        ..Default::default()
+    };
+    std::fs::create_dir_all(&cfg.folder).unwrap();
+    cfg.save().unwrap();
+    assert!(files::engine()
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=30",
+            "-t",
+            "52.6",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-g",
+            "30",
+            "-bf",
+            "0",
+            "-y"
+        ])
+        .arg(cfg.folder.join("Reclip_2026-12-28_03-16-25-000.mp4"))
+        .status()
+        .unwrap()
+        .success());
+    ui::run();
+    for mark in ["10", "16", "21", "playing"] {
+        assert!(config::data_dir().join(mark).exists(), "step {mark}");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore]
 fn ui_session() {
     let root = std::env::temp_dir()
         .join("opencode")
@@ -342,6 +386,7 @@ fn ui_session() {
     std::env::set_var("LOCALAPPDATA", &root);
     let settings = config::Settings {
         folder: root.join("clips"),
+        disk_cache: true,
         sound: false,
         notify: false,
         modifiers: 6,
@@ -356,4 +401,120 @@ fn ui_session() {
     println!("MP4 test: {list:?}");
     assert_eq!(list.len(), 2);
     assert!(list[0].len < list[1].len);
+}
+
+#[test]
+#[ignore]
+fn disk_export() {
+    // Replay synthetic one-second GOPs faster than real time, with both
+    // PCM tracks crossing segment boundaries. Never sample the desktop.
+    let root = std::env::temp_dir()
+        .join("opencode")
+        .join(format!("rc-disk-{}", std::process::id()));
+    std::env::set_var("LOCALAPPDATA", &root);
+    let cfg = config::Settings {
+        seconds: 600,
+        disk_cache: true,
+        mic: true,
+        folder: root.join("clips"),
+        ..Default::default()
+    };
+    let raw = files::engine()
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=640x360:rate=60",
+            "-frames:v",
+            "61",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-g",
+            "60",
+            "-bf",
+            "0",
+            "-bsf:v",
+            "h264_metadata=aud=insert",
+            "-f",
+            "h264",
+            "pipe:1",
+        ])
+        .stdout(Stdio::piped())
+        .output()
+        .unwrap();
+    assert!(raw.status.success());
+    let mut frames = Vec::new();
+    ring::AnnexB::default()
+        .feed(&raw.stdout, |b| {
+            frames.push(b.to_vec());
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(frames.len(), 60);
+    let failed: storage::Failed = Arc::new(|| panic!("SSD error"));
+    let mut video = ring::Ring::new(600, 60, 12);
+    video.store = Some(storage::Store::new(2 << 20, failed.clone()));
+    video.set_origin(0);
+    let mut system = storage::Store::new(512 << 10, failed.clone());
+    let mut mic = storage::Store::new(512 << 10, failed);
+    let mut stereo = Vec::new();
+    let mut mono = Vec::new();
+    let sys = vec![200i16; 96000];
+    let voice = vec![100i16; 48000];
+    for i in 0..602 {
+        for f in &frames {
+            video.push(f).unwrap();
+        }
+        if i >= 2 {
+            stereo.push(audio::Chunk {
+                start: i * 48000,
+                data: system.put(&sys),
+            });
+            mono.push(audio::Chunk {
+                start: i * 48000,
+                data: mic.put(&voice),
+            });
+        }
+        // Allow background writers to drain at accelerated input rates.
+        std::thread::sleep(Duration::from_millis(12));
+    }
+    let snap = video.snapshot().unwrap();
+    assert_eq!(snap.length(), 36000);
+    let cache = config::data_dir().join("temp-rust");
+    // Windows directory entries can show stale lengths until a handle closes.
+    fn stored<'a, T: 'a>(packets: impl Iterator<Item = &'a storage::Packet<T>>) -> u64 {
+        let mut seen = std::collections::HashSet::new();
+        let mut bytes = 0;
+        for p in packets {
+            if let storage::Packet::Segment(block, ..) = p {
+                if seen.insert(Arc::as_ptr(block)) {
+                    if let storage::Contents::Disk(f, _) = &*block.lock().unwrap() {
+                        bytes += f.metadata().unwrap().len();
+                    }
+                }
+            }
+        }
+        bytes
+    }
+    let bytes = stored(snap.frames.iter()) + stored(stereo.iter().chain(&mono).map(|x| &x.data));
+    println!("Disk bytes: {bytes}, video: {}", video.bytes);
+    assert!(bytes > video.bytes as u64 + 165_000_000);
+    for f in &frames {
+        video.push(f).unwrap();
+    }
+    drop((video, system, mic));
+    let mp4 = files::save(
+        &cfg,
+        files::Replay {
+            video: snap,
+            system: stereo,
+            mic: mono,
+        },
+    )
+    .unwrap();
+    println!("{}", mp4.display());
+    assert!((files::duration(&mp4).unwrap() - 600.).abs() < 0.01);
+    assert_eq!(std::fs::read_dir(cache).unwrap().count(), 0);
 }

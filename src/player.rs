@@ -1,5 +1,8 @@
 use crate::{draw::wide, files::Clip};
-use std::{mem, ptr};
+use std::{
+    mem, ptr,
+    time::{Duration, Instant},
+};
 use windows::{
     core::{Result, PCWSTR, PROPVARIANT},
     Win32::Media::MediaFoundation::*,
@@ -12,6 +15,7 @@ pub struct Player {
     pub to: f64,
     pub position: f64,
     pub playing: bool,
+    pending: Option<(f64, Instant)>,
     video: IMFPMediaPlayer,
     child: HWND,
 }
@@ -51,6 +55,7 @@ impl Player {
                 position: 0.,
                 clip,
                 playing: true,
+                pending: None,
                 video: media.unwrap(),
                 child,
             })
@@ -65,8 +70,18 @@ impl Player {
     pub fn tick(&mut self) {
         unsafe {
             if let Ok(p) = self.video.GetPosition(&MFP_POSITIONTYPE_100NS) {
-                if let Ok(t) = u64::try_from(&p) {
-                    self.position = t as f64 / 10_000_000.;
+                if let Ok(t) = i64::try_from(&p) {
+                    let current = (t as f64 / 10_000_000.).clamp(0., self.clip.len);
+                    // MFPlay can still report the old frame while a seek is in flight.
+                    if let Some((target, when)) = self.pending {
+                        if (current - target).abs() > 0.08 + when.elapsed().as_secs_f64()
+                            && when.elapsed() < Duration::from_secs(2)
+                        {
+                            return;
+                        }
+                    }
+                    self.pending = None;
+                    self.position = current;
                 }
             }
             if let Ok(state) = self.video.GetState() {
@@ -74,13 +89,25 @@ impl Player {
             }
         }
     }
-    pub fn seek(&mut self, v: f64) {
+    pub fn seek(&mut self, v: f64, preview: bool) -> Result<()> {
         unsafe {
-            self.position = v.clamp(0., self.clip.len);
-            let _ = self.video.SetPosition(
+            let target = v.clamp(0., (self.clip.len - 0.001).max(0.));
+            if preview
+                && self
+                    .pending
+                    .is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(80))
+            {
+                self.position = target;
+                return Ok(());
+            }
+            // MFP_POSITIONTYPE_100NS requires a signed VT_I8 PROPVARIANT.
+            self.video.SetPosition(
                 &MFP_POSITIONTYPE_100NS,
-                &PROPVARIANT::from((self.position * 10_000_000.) as u64),
-            );
+                &PROPVARIANT::from((target * 10_000_000.).round() as i64),
+            )?;
+            self.position = target;
+            self.pending = Some((target, Instant::now()));
+            Ok(())
         }
     }
     pub fn pause(&mut self) {

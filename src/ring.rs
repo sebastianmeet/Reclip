@@ -1,9 +1,10 @@
 use crate::audio::{clock, SECOND};
+use crate::storage::{Packet, Store};
 use memchr::memmem;
 use std::{collections::VecDeque, sync::Arc};
 
 pub struct Video {
-    pub frames: Vec<Arc<[u8]>>,
+    pub frames: Vec<Packet<u8>>,
     pub skip: usize,
     pub start: i64,
     pub fps: u32,
@@ -14,7 +15,8 @@ impl Video {
     }
 }
 pub struct Ring {
-    frames: VecDeque<Arc<[u8]>>,
+    frames: VecDeque<Packet<u8>>,
+    pub store: Option<Store<u8>>,
     keys: VecDeque<u64>,
     native_clock: bool,
     fps: u32,
@@ -36,6 +38,7 @@ impl Ring {
             .max(512 * 1024 * 1024);
         Self {
             frames: VecDeque::with_capacity(((seconds + 2) * fps) as usize),
+            store: None,
             keys: VecDeque::new(),
             native_clock: false,
             fps,
@@ -88,10 +91,11 @@ impl Ring {
                 .origin
                 .min(clock() - (self.count + 1) as i64 * SECOND / self.fps as i64);
         }
-        // One allocation per access unit. A small frame after an action scene
-        // must not retain the capacity of the large packet it replaced.
         self.bytes += frame.len();
-        self.frames.push_back(Arc::from(frame));
+        self.frames.push_back(match &mut self.store {
+            Some(s) => s.put(frame),
+            None => Packet::Ram(Arc::from(frame)),
+        });
         self.count += 1;
         while self.keys.len() >= 2 && self.keys[1] + self.max <= self.count {
             let old = self.keys.pop_front().unwrap();

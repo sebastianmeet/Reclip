@@ -92,6 +92,7 @@ pub enum Action {
     ToTray,
     Login,
     Chime,
+    DiskCache,
     Language,
     Key,
     Log,
@@ -555,6 +556,7 @@ impl App {
             Notify => s.notify = !s.notify,
             ToTray => s.minimize_to_tray = !s.minimize_to_tray,
             Chime => s.save_sound = !s.save_sound,
+            DiskCache => s.disk_cache = !s.disk_cache,
             Login => {
                 if let Err(e) = startup::set(!self.login) {
                     self.message(&format!("{}: {e}", tr("Nu pot modifica pornirea automată")));
@@ -695,6 +697,12 @@ impl App {
         true
     }
     fn leave(&mut self) {
+        if self.pressed == Seek {
+            self.pressed = NoneYet;
+            unsafe {
+                ReleaseCapture();
+            }
+        }
         if self.player.take().is_some() {
             unsafe {
                 KillTimer(self.hwnd, 3);
@@ -722,7 +730,10 @@ impl App {
             Back => self.leave(),
             Pause => p.toggle(),
             Seek => {
-                p.seek((x - 96) as f64 / 855. * p.clip.len);
+                if let Err(e) = p.seek((x - 96) as f64 / 855. * p.clip.len, self.pressed == Seek) {
+                    log(&format!("Seek: {e}"));
+                    self.message("Nu pot schimba poziția în clip.");
+                }
             }
             MarkIn => {
                 p.pause();
@@ -1021,11 +1032,31 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     app.message("Captura a fost oprită la blocarea sesiunii.");
                 }
             }
+            WM_CAPTURECHANGED | WM_CANCELMODE if app.pressed == Seek => {
+                app.pressed = NoneYet;
+                if GetCapture() == hwnd {
+                    ReleaseCapture();
+                }
+                if let Some(p) = app.player.as_mut() {
+                    p.tick();
+                }
+                app.draw();
+            }
             WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP => {
                 let (x, y) = point(l);
                 let (x, y) = local(hwnd, x, y);
                 let hit = app.find(x, y);
-                if msg == WM_MOUSEMOVE {
+                if msg == WM_LBUTTONDOWN && hit == Seek {
+                    SetCapture(hwnd);
+                    app.pressed = Seek;
+                    app.action(Seek, x);
+                } else if app.pressed == Seek {
+                    if msg == WM_LBUTTONUP {
+                        app.pressed = NoneYet;
+                        ReleaseCapture();
+                    }
+                    app.action(Seek, x);
+                } else if msg == WM_MOUSEMOVE {
                     SetCursor(LoadCursorW(
                         null_mut(),
                         if hit == NoneYet { IDC_ARROW } else { IDC_HAND },
@@ -1036,9 +1067,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     }
                 } else if msg == WM_LBUTTONDOWN {
                     app.pressed = hit;
-                } else if app.pressed == hit && hit != NoneYet {
+                } else {
+                    let pressed = app.pressed;
                     app.pressed = NoneYet;
-                    app.action(hit, x);
+                    if pressed == hit && hit != NoneYet {
+                        app.action(hit, x);
+                    }
                 }
             }
             WM_MOUSEWHEEL if app.tab == 1 && app.player.is_none() => {
@@ -1080,9 +1114,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 }
                 3 => {
                     if let Some(p) = app.player.as_mut() {
-                        let old = p.playing;
-                        p.tick();
-                        if old || p.playing {
+                        let old = (p.playing, p.position);
+                        if app.pressed != Seek {
+                            p.tick();
+                        }
+                        if old != (p.playing, p.position) {
                             app.draw();
                         }
                     }
@@ -1273,6 +1309,48 @@ unsafe fn test_step(app: &mut App) {
         PostMessageW(app.hwnd, WM_LBUTTONDOWN, 1, point);
         PostMessageW(app.hwnd, WM_LBUTTONUP, 0, point);
     };
+    if std::env::var_os("RECLIP_SEEK_TEST").is_some() {
+        match at {
+            1 => click(196, 550),
+            4 => click(59, 662),
+            5 => click(523, 662),
+            10 | 16 | 21 => {
+                if let Some(p) = &mut app.player {
+                    p.tick();
+                    let expected = match at {
+                        10 => 26.27,
+                        16 => 44.54,
+                        _ => 10.52,
+                    };
+                    println!("step {at}: {:.3} s, playing={}", p.position, p.playing);
+                    if (p.position - expected).abs() < 0.4 && !p.playing {
+                        fs::write(config::data_dir().join(at.to_string()), b"ok").unwrap();
+                    }
+                }
+            }
+            11 => {
+                PostMessageW(app.hwnd, WM_LBUTTONDOWN, 1, 523 + (662 << 16));
+                PostMessageW(app.hwnd, WM_MOUSEMOVE, 1, 701 + (608 << 16));
+                PostMessageW(app.hwnd, WM_LBUTTONUP, 0, 820 + (608 << 16));
+            }
+            17 => click(267, 662),
+            22 => click(59, 662),
+            23 => click(523, 662),
+            29 => {
+                if let Some(p) = &mut app.player {
+                    p.tick();
+                    println!("playing seek: {:.3} s, playing={}", p.position, p.playing);
+                    if (27.0..31.0).contains(&p.position) && p.playing {
+                        fs::write(config::data_dir().join("playing"), b"ok").unwrap();
+                    }
+                }
+                app.closing = true;
+                PostMessageW(app.hwnd, WM_CLOSE, 0, 0);
+            }
+            _ => {}
+        }
+        return;
+    }
     match at {
         0 => click(150, 290),
         4 => click(1086, 33),

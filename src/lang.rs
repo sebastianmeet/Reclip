@@ -12,6 +12,16 @@ pub fn tr(s: &str) -> &str {
         return s;
     }
     match s {
+        "Nu pot schimba poziția în clip." => "Could not seek in this clip.",
+        "Istoric pe disc (SSD) în loc de RAM" => "Store replay on disk (SSD) instead of RAM",
+        "Scriere continuă în %LOCALAPPDATA%\\Reclip\\temp-rust" => {
+            "Continuous writes to %LOCALAPPDATA%\\Reclip\\temp-rust"
+        }
+        "Se înregistrează tot ecranul selectat." => "The entire selected display is captured.",
+        "video pe disc" => "video on disk",
+        "Captura s-a oprit. Verifică discul sau selectează RAM." => {
+            "Capture stopped. Check the disk or switch to RAM."
+        }
         "Acasă" => "Home",
         "Clipuri" => "Clips",
         "Setări" => "Settings",
