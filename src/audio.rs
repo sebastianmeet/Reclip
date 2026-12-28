@@ -46,6 +46,8 @@ pub struct Track {
     pub store: Option<Store<i16>>,
     queue: VecDeque<Chunk>,
     next: i64,
+    pending: Vec<(i64, Vec<i16>)>,
+    target: Option<u32>,
 }
 pub type Audio = Arc<Mutex<Track>>;
 impl Track {
@@ -72,7 +74,15 @@ impl Track {
         });
     }
     pub fn snapshot(&self) -> Vec<Chunk> {
-        self.queue.iter().cloned().collect()
+        let mut result: Vec<_> = self.queue.iter().cloned().collect();
+        // Include the last partial verification interval even on a quick save.
+        if !self.pending.is_empty() && crate::process_audio::discord().ok() == Some(self.target) {
+            result.extend(self.pending.iter().map(|(start, data)| Chunk {
+                start: *start,
+                data: Packet::Ram(data.as_slice().into()),
+            }));
+        }
+        result
     }
 }
 
@@ -156,17 +166,48 @@ impl Drop for Init {
 }
 
 // WASAPI event callbacks are clocked by the device, including on silent endpoints.
-pub fn capture(mic: bool, seconds: u32, track: Audio, stop: Arc<AtomicBool>) -> Result<()> {
+pub fn capture(
+    mic: bool,
+    seconds: u32,
+    track: Audio,
+    stop: Arc<AtomicBool>,
+    filter: bool,
+) -> Result<()> {
     unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
         let _com = Init;
+        if filter && !mic {
+            while !stop.load(Ordering::Relaxed) {
+                let target = crate::process_audio::discord()?;
+                let client =
+                    crate::process_audio::exclude(target.unwrap_or_else(std::process::id))?;
+                track.lock().unwrap().target = target;
+                let result = stream(client, false, seconds, &track, &stop, Some(target));
+                track.lock().unwrap().pending.clear();
+                result?;
+            }
+            return Ok(());
+        }
         let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         let endpoint = devices.GetDefaultAudioEndpoint(
             if mic { eCapture } else { eRender },
             if mic { eConsole } else { eMultimedia },
         )?;
-        let event = Event(CreateEventW(None, false, false, None)?);
         let client: IAudioClient = endpoint.Activate(CLSCTX_ALL, None)?;
+        stream(client, mic, seconds, &track, &stop, None)
+    }
+}
+
+fn stream(
+    client: IAudioClient,
+    mic: bool,
+    seconds: u32,
+    track: &Audio,
+    stop: &AtomicBool,
+    monitor: Option<Option<u32>>,
+) -> Result<()> {
+    unsafe {
+        let event = Event(CreateEventW(None, false, false, None)?);
         let channels = if mic { 1u16 } else { 2 };
         let fmt = WAVEFORMATEX {
             wFormatTag: WAVE_FORMAT_PCM as u16,
@@ -181,12 +222,36 @@ pub fn capture(mic: bool, seconds: u32, track: Audio, stop: Arc<AtomicBool>) -> 
             | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY
             | AUDCLNT_STREAMFLAGS_EVENTCALLBACK
             | if mic { 0 } else { AUDCLNT_STREAMFLAGS_LOOPBACK };
-        client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 0, 0, &fmt, None)?;
+        client.Initialize(
+            AUDCLNT_SHAREMODE_SHARED,
+            flags,
+            if monitor.is_some() { 200_000 } else { 0 },
+            0,
+            &fmt,
+            None,
+        )?;
         client.SetEventHandle(event.0)?;
         let input: IAudioCaptureClient = client.GetService()?;
         client.Start()?;
+        let mut checked = std::time::Instant::now();
         while !stop.load(Ordering::Relaxed) {
             let _ = WaitForSingleObject(event.0, 150);
+            if let Some(target) = monitor {
+                if checked.elapsed() >= std::time::Duration::from_millis(400) {
+                    // Validate the process tree before publishing this interval.
+                    // Discard it if Discord started or restarted in the meantime.
+                    if crate::process_audio::discord()? != target {
+                        break;
+                    }
+                    let mut dest = track.lock().unwrap();
+                    let mut pending = std::mem::take(&mut dest.pending);
+                    for (time, data) in pending.drain(..) {
+                        dest.push(time, &data, channels as usize, seconds);
+                    }
+                    dest.pending = pending;
+                    checked = std::time::Instant::now();
+                }
+            }
             while input.GetNextPacketSize()? > 0 {
                 let (mut p, mut frames, mut flags, mut stamp) = (ptr::null_mut(), 0, 0, 0);
                 input.GetBuffer(&mut p, &mut frames, &mut flags, None, Some(&mut stamp))?;
@@ -199,10 +264,14 @@ pub fn capture(mic: bool, seconds: u32, track: Audio, stop: Arc<AtomicBool>) -> 
                         } else {
                             to_samples(clock()) - frames as i64
                         };
-                    track
-                        .lock()
-                        .unwrap()
-                        .push(time, data, channels as usize, seconds);
+                    if monitor.is_some() {
+                        track.lock().unwrap().pending.push((time, data.to_vec()));
+                    } else {
+                        track
+                            .lock()
+                            .unwrap()
+                            .push(time, data, channels as usize, seconds);
+                    }
                 }
                 input.ReleaseBuffer(frames)?;
             }
@@ -210,4 +279,102 @@ pub fn capture(mic: bool, seconds: u32, track: Audio, stop: Arc<AtomicBool>) -> 
         client.Stop()?;
     }
     Ok(())
+}
+
+#[test]
+#[ignore]
+fn discord_probe() {
+    use std::time::Duration;
+    let target = crate::process_audio::discord().unwrap();
+    println!("Desktop Discord: {target:?}");
+    assert!(target.is_some(), "Start desktop Discord for this test");
+    let track = Audio::default();
+    let excluded = Audio::default();
+    let stop = Arc::new(AtomicBool::new(false));
+    let reference = {
+        let track = excluded.clone();
+        let stop = stop.clone();
+        std::thread::spawn(move || unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
+            let _com = Init;
+            let client = crate::process_audio::exclude(std::process::id()).unwrap();
+            stream(client, false, 15, &track, &stop, None).unwrap();
+        })
+    };
+    let worker = {
+        let track = track.clone();
+        let stop = stop.clone();
+        std::thread::spawn(move || capture(false, 15, track, stop, true))
+    };
+    std::thread::sleep(Duration::from_millis(800));
+    let start = clock();
+    let sound = crate::draw::wide(
+        &std::env::current_dir()
+            .unwrap()
+            .join("assets/saved.wav")
+            .to_string_lossy(),
+    );
+    unsafe {
+        use windows_sys::Win32::Media::Audio::*;
+        assert_ne!(
+            PlaySoundW(
+                sound.as_ptr(),
+                ptr::null_mut(),
+                SND_FILENAME | SND_NODEFAULT
+            ),
+            0
+        );
+    }
+    std::thread::sleep(Duration::from_millis(950));
+    stop.store(true, Ordering::Relaxed);
+    worker.join().unwrap().unwrap();
+    reference.join().unwrap();
+    let mut data = vec![];
+    write_mix(
+        &mut data,
+        start,
+        60,
+        60,
+        &track.lock().unwrap().snapshot(),
+        &[],
+    )
+    .unwrap();
+    let peak = data
+        .chunks_exact(4)
+        .map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs())
+        .max()
+        .unwrap();
+    println!("Filtered stream test peak: {peak}");
+    assert!(peak > 5);
+    let mut control = vec![];
+    write_mix(
+        &mut control,
+        start,
+        60,
+        60,
+        &excluded.lock().unwrap().snapshot(),
+        &[],
+    )
+    .unwrap();
+    // Detect the two short test tones, even if other apps are playing.
+    fn level(bytes: &[u8]) -> f64 {
+        let mut total = 0.;
+        for freq in [630., 945.] {
+            for chunk in bytes.chunks(4800 * 4) {
+                let mut re = 0.;
+                let mut im = 0.;
+                for (i, p) in chunk.chunks_exact(4).enumerate() {
+                    let v = i16::from_le_bytes([p[0], p[1]]) as f64;
+                    let (sin, cos) = (std::f64::consts::TAU * freq * i as f64 / 48000.).sin_cos();
+                    re += v * cos;
+                    im += v * sin;
+                }
+                total += re.hypot(im) / 4800.;
+            }
+        }
+        total
+    }
+    let (a, b) = (level(&data), level(&control));
+    println!("Test tones: allowed {a:.1}, excluded {b:.1}");
+    assert!(a > 100. && b < a * 0.25);
 }

@@ -21,6 +21,10 @@ Dacă ai folosit prima versiune, Reclip 2 citește la început preferințele din
 
 ## Ce se înregistrează
 
+Pentru a păstra sunetul jocului fără Discord, oprește captura, activează **Setări → Audio → Exclude Discord**, lasă **Sunetul sistemului** activ și repornește captura. Filtrul exclude aplicația desktop și procesele ei, inclusiv apelurile și notificările. Vei auzi în continuare Discord. Apelurile din browser și sunetul preluat de microfon pot apărea în clipuri. Folosește căști sau ține microfonul oprit.
+
+La repornirea Discord poate apărea o scurtă pauză audio. În acest mod, Windows poate capta celelalte aplicații de pe mai multe ieșiri audio. Dacă filtrarea e indisponibilă sau rulează mai mulți clienți Discord independenți, Reclip oprește sunetul sistemului pentru sesiunea respectivă și afișează un avertisment. Închide clienții suplimentari și repornește captura. Verifică un clip scurt înainte de utilizare. Filtrul a funcționat pe Windows 10 build 19045.6466, dar compatibilitatea depinde de versiunea Windows. Clipurile existente rămân neschimbate.
+
 - Captura începe manual sau la autentificare dacă opțiunea este activă și include **întregul ecran ales**, inclusiv notificările și ferestrele vizibile. Sunetul sistemului include toate aplicațiile care folosesc ieșirea audio implicită. Microfonul implicit este opțional. Cele două surse sunt mixate într-o singură pistă stereo.
 - Aplicația păstrează pe disc sau în RAM un interval mobil. În **Setări → Durată clip** poți alege 15, 30 sau 45 de secunde, 1 minut, 1 minut și 30 de secunde, 2 minute, 5 minute sau 10 minute. Dacă apeși scurtătura înainte să se strângă întreaga durată, se salvează partea disponibilă. Captura continuă în timpul salvării.
 - Oprirea capturii, blocarea Windows sau închiderea aplicației șterge istoricul nesalvat. Minimizarea îl păstrează.

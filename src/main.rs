@@ -6,6 +6,7 @@ mod files;
 mod gpu;
 mod lang;
 mod player;
+mod process_audio;
 mod ring;
 mod session;
 mod startup;

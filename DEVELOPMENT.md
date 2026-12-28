@@ -24,12 +24,14 @@ cargo test --release -- --ignored ui_session --nocapture
 cargo test --release -- --ignored bench_desktop --nocapture
 cargo test --release -- --ignored full_replay_motion --nocapture
 cargo test --release -- --ignored disk_export --nocapture
+cargo test --release -- --ignored discord_probe --nocapture
 ```
 
 - `hardware_pattern` encodes a red and green test frame and verifies export, thumbnail generation and trimming.
 - `ui_session` uses a temporary profile, synthetic video and no audio input. It checks tray capture, saving, playback, trimming and language selection.
 - `bench_desktop` captures the primary display and system audio briefly in memory without exporting.
 - `disk_export` feeds repeated synthetic H.264 groups and two PCM tracks into disk storage faster than real time. It checks ten-minute export, segment retention and cleanup without recording the desktop.
+- `discord_probe` requires one running desktop Discord client. It plays the save chime and compares its frequencies in two simultaneous WASAPI streams: one excluding Discord and one excluding the test process. It uses system audio briefly in memory. Run with other sound sources quiet.
 - `full_replay_motion` moves a synthetic texture on the GPU and exports the last 120 seconds with synthetic audio. Set `$env:RECLIP_TEST_SECONDS = "600"` for ten minutes. This test uses neither the desktop nor audio devices.
 
 ## Local measurements

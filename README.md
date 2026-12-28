@@ -22,6 +22,14 @@ Press **F8** to save the last **15 seconds to 10 minutes** of gameplay as an MP4
 
 ## Privacy and storage
 
+### Keep Discord out of clips
+
+Stop capture, enable **Settings → Audio → Exclude Discord**, leave **System audio** on and restart capture. The filter excludes the Discord desktop process and its children, including call audio and notifications. It does not mute what you hear. Browser calls and sound picked up by a microphone can still be recorded. Use headphones or keep the microphone off.
+
+Reclip checks for Discord restarts and may briefly drop system sound during a switch. In filtered mode Windows can capture other apps across output devices. If process filtering fails or multiple independent Discord clients are detected, Reclip disables system audio for that session and shows a warning. Close extra clients and restart capture. Test a short clip before relying on filtering. The process loopback API worked on Windows 10 build 19045.6466 in local testing; availability varies by Windows build. Existing clips are unchanged.
+
+### What gets recorded
+
 Reclip captures the entire selected display, including notifications. System audio includes other apps on the default output. The optional microphone is mixed into the same stereo track. Stop capture before viewing sensitive material. Stopping capture, locking Windows or exiting clears unsaved history. Start capture again after unlocking.
 
 Clips stay local in `%USERPROFILE%\Videos\Reclip` by default. **Clips → Open folder** opens the selected location. Original MP4 files can contain hidden frames before the visible start for decoding. Trim to remove sensitive frames. Delete sends files to the Recycle Bin.

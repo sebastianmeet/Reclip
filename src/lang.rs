@@ -12,6 +12,12 @@ pub fn tr(s: &str) -> &str {
         return s;
     }
     match s {
+        "Doar Discord desktop. Versiunea web rămâne audibilă." => {
+            "Desktop Discord only. Browser audio is still recorded."
+        }
+        "Filtrul Discord nu este disponibil. Sunetul sistemului a fost oprit." => {
+            "Discord filter unavailable. System audio muted."
+        }
         "Nu pot schimba poziția în clip." => "Could not seek in this clip.",
         "Istoric pe disc (SSD) în loc de RAM" => "Store replay on disk (SSD) instead of RAM",
         "Scriere continuă în %LOCALAPPDATA%\\Reclip\\temp-rust" => {

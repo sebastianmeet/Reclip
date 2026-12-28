@@ -594,8 +594,15 @@ impl App {
                 s.disk_cache,
                 DiskCache,
             ),
-            (592, 242, "Sunetul sistemului", s.sound, Sound),
-            (592, 283, "Microfon", s.mic, Mic),
+            (592, 227, "Sunetul sistemului", s.sound, Sound),
+            (
+                592,
+                260,
+                "Exclude Discord",
+                s.exclude_discord,
+                ExcludeDiscord,
+            ),
+            (592, 293, "Microfon", s.mic, Mic),
             (592, 501, "Notificare la salvare", s.notify, Notify),
             (592, 534, "Sunet la salvare", s.save_sound, Chime),
             (592, 600, "Pornește captura cu Windows", self.login, Login),
@@ -622,9 +629,13 @@ impl App {
             MUTED,
         );
         c.label(
-            (592, 300, 470, 28),
-            "Se folosesc dispozitivele audio implicite din Windows.",
-            13,
+            (592, 309, 470, 24),
+            if s.exclude_discord {
+                "Doar Discord desktop. Versiunea web rămâne audibilă."
+            } else {
+                "Se folosesc dispozitivele audio implicite din Windows."
+            },
+            12,
             MUTED,
         );
         c.label((592, 419, 230, 40), "Salvează un clip", 14, WHITE);

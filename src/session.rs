@@ -61,12 +61,14 @@ impl Session {
             let source = source.clone();
             let alert = notify.clone();
             session.workers.push(thread::spawn(move || {
-                if let Err(e) = audio::capture(mic, s.seconds, source, stop.clone()) {
+                if let Err(e) = audio::capture(mic, s.seconds, source, stop.clone(), s.exclude_discord) {
                     log(&format!("WASAPI: {e}"));
                     if !stop.load(Ordering::Acquire) {
                         alert(
                             if mic {
                                 "Microfonul nu este disponibil."
+                            } else if s.exclude_discord {
+                                "Filtrul Discord nu este disponibil. Sunetul sistemului a fost oprit."
                             } else {
                                 "Sunetul sistemului nu este disponibil."
                             }

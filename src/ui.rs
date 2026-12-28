@@ -93,6 +93,7 @@ pub enum Action {
     Login,
     Chime,
     DiskCache,
+    ExcludeDiscord,
     Language,
     Key,
     Log,
@@ -551,6 +552,7 @@ impl App {
         };
         match a {
             Sound => s.sound = !s.sound,
+            ExcludeDiscord => s.exclude_discord = !s.exclude_discord,
             Mic => s.mic = !s.mic,
             Cursor => s.cursor = !s.cursor,
             Notify => s.notify = !s.notify,

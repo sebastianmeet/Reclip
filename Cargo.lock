@@ -138,7 +138,7 @@ dependencies = [
 
 [[package]]
 name = "reclip"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "bytemuck",
  "memchr",
@@ -147,6 +147,7 @@ dependencies = [
  "serde_json",
  "tiny-skia",
  "windows",
+ "windows-core",
  "windows-sys",
 ]
 
