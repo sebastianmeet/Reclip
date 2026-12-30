@@ -16,6 +16,8 @@ Press **F8** to save the last **15 seconds to 10 minutes** of gameplay as an MP4
 
 ## Background operation
 
+With **Automatic** encoding on the native D3D11 path, Reclip keeps the replay buffer when a Windows administrator prompt temporarily blocks screen access. The last available frame stays visible while audio continues. Capture resumes on the normal desktop. Reclip cannot record the protected prompt. Locking Windows still stops capture.
+
 - **Start capture at sign-in** starts Reclip in the system tray and captures your selected display and enabled audio sources when you sign in. It applies to your Windows account. Disable it before moving or deleting the app, then re-enable it from the new location if needed.
 - **X** and **Alt+F4** hide the window and keep capture running. Double-click the tray icon to restore it. Right-click to start or stop capture, save a clip, open the folder or **Exit**.
 - **Play sound on save** plays a short [confirmation chime](assets/saved.wav) after a successful clip or trim export. It works independently of visual notifications. System audio capture can include this sound in later clips.

@@ -200,6 +200,38 @@ fn hardware_pattern() {
 }
 #[test]
 #[ignore]
+fn desktop_switch() {
+    let cfg = config::Settings::default();
+    let screen = gpu::screens().unwrap().remove(0);
+    let mut ring = ring::Ring::new(15, 60, 12);
+    let start = Instant::now();
+    let mut first = None;
+    gpu::run_inner(
+        &cfg,
+        &screen,
+        || start.elapsed().as_secs() >= 9,
+        |data, origin| {
+            assert_eq!(*first.get_or_insert(origin), origin);
+            ring.set_origin(origin);
+            ring.push(data).unwrap();
+            Ok(())
+        },
+        gpu::Source::DesktopSwitch,
+    )
+    .unwrap();
+    let snap = ring.snapshot().unwrap();
+    println!(
+        "Frames retained: {}, seconds: {:.2}",
+        snap.length(),
+        ring.seconds()
+    );
+    assert!(snap.length() > 420);
+    assert_eq!(snap.start, first.unwrap());
+    assert_eq!(snap.length() as u64, ring.count);
+}
+
+#[test]
+#[ignore]
 fn bench_desktop() {
     let d = gpu::screens().unwrap().remove(0);
     let session = session::Session::start(

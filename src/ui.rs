@@ -1015,8 +1015,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 }
             }
             WM_DISPLAYCHANGE => {
+                // A temporary desktop switch can hide all outputs. Only stop
+                // on a confirmed topology change, not an enumeration failure.
+                let Ok(screens) = gpu::screens() else {
+                    return true;
+                };
+                if screens.is_empty() {
+                    return true;
+                }
                 let prev = app.screen().cloned();
-                app.screens = gpu::screens().unwrap_or_default();
+                app.screens = screens;
                 if app.session.is_some()
                     && prev.as_ref().map(|d| (&d.name, d.index, d.width, d.height))
                         != app.screen().map(|d| (&d.name, d.index, d.width, d.height))

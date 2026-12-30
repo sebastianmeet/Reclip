@@ -6,6 +6,8 @@
 
 ## Pornire, tray și sunet
 
+În modul **Automat**, când captura folosește D3D11, Reclip păstrează istoricul la apariția unei cereri de administrator. Filmarea repetă ultimul cadru disponibil, iar sunetul continuă. Imaginea se actualizează din nou când revii pe desktop. Fereastra protejată nu este înregistrată. Blocarea Windows oprește în continuare captura.
+
 - **Pornește captura cu Windows** înregistrează aplicația pentru utilizatorul curent. La autentificare, Reclip pornește lângă ceas și începe să captureze întregul ecran selectat și sursele audio activate. Alege un folder permanent înainte de activare. Dacă muți aplicația, reactivează opțiunea în noul folder.
 - **X** sau **Alt+F4** ascunde fereastra. Captura activă continuă. Pentru închidere completă: clic dreapta pe pictograma de lângă ceas → **Ieșire**.
 - **Sunet la salvare** redă un clinchet scurt după salvarea cu succes a unui clip sau decupaj. Este independent de notificarea vizuală. Sunetul poate apărea într-o captură ulterioară dacă înregistrezi sunetul sistemului.

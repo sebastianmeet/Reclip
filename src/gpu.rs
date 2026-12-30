@@ -9,7 +9,7 @@ use std::{
 use windows::{
     core::{Error, Interface, Result, VARIANT},
     Win32::{
-        Foundation::{E_FAIL, HMODULE, RECT},
+        Foundation::{E_ACCESSDENIED, E_FAIL, HMODULE, RECT},
         Graphics::{
             Direct3D::*,
             Direct3D11::*,
@@ -559,6 +559,118 @@ pub(crate) enum Source {
     Bars,
     #[cfg(test)]
     Motion,
+    #[cfg(test)]
+    DesktopSwitch,
+}
+
+// A switch to the secure desktop invalidates only the duplication interface.
+// Keep the encoder, GPU surfaces and media clock alive during that interval.
+struct Desktop {
+    dup: Option<IDXGIOutputDuplication>,
+    acquired: bool,
+    fresh: bool,
+    retry: Instant,
+    transient_since: Option<Instant>,
+    #[cfg(test)]
+    simulate: bool,
+}
+
+impl Desktop {
+    unsafe fn acquire(
+        &mut self,
+        adapter: &IDXGIAdapter,
+        device: &ID3D11Device,
+        screen: &Screen,
+        ctx: &ID3D11DeviceContext,
+        source: &ID3D11Texture2D,
+        cursor: &mut Option<Cursor>,
+        sent: u64,
+    ) -> Result<bool> {
+        if self.dup.is_none() {
+            if Instant::now() < self.retry {
+                return Ok(false);
+            }
+            #[cfg(test)]
+            if self.simulate && (90..330).contains(&sent) {
+                return Err(E_ACCESSDENIED.into());
+            }
+            let target = adapter.EnumOutputs(screen.index)?.cast::<IDXGIOutput1>()?;
+            let desc = target.GetDesc()?;
+            let bounds = desc.DesktopCoordinates;
+            if String::from_utf16_lossy(&desc.DeviceName).trim_end_matches('\0') != screen.name
+                || !desc.AttachedToDesktop.as_bool()
+                || (bounds.right - bounds.left) as u32 != screen.width
+                || (bounds.bottom - bounds.top) as u32 != screen.height
+            {
+                return Err(error("Ecranul s-a schimbat."));
+            }
+            self.dup = Some(target.DuplicateOutput(device)?);
+            self.fresh = true;
+        }
+        let dup = self.dup.as_ref().unwrap();
+        if self.acquired {
+            self.acquired = false;
+            dup.ReleaseFrame()?;
+        }
+        #[cfg(test)]
+        if self.simulate && (90..330).contains(&sent) {
+            return Err(DXGI_ERROR_ACCESS_LOST.into());
+        }
+        let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+        let mut frame = None;
+        dup.AcquireNextFrame(if sent == 0 { 80 } else { 0 }, &mut info, &mut frame)?;
+        self.transient_since = None;
+        self.acquired = true;
+        if self.fresh || info.LastPresentTime != 0 {
+            let src: ID3D11Texture2D = frame.ok_or_else(|| error("Cadru DXGI gol."))?.cast()?;
+            ctx.CopyResource(source, &src);
+            self.fresh = false;
+        } else if cursor.is_none() {
+            return Ok(false);
+        }
+        if let Some(cursor) = cursor {
+            cursor.update(dup, ctx, &info)?;
+        }
+        Ok(true)
+    }
+
+    fn recover(&mut self, e: &Error, started: bool) -> bool {
+        let code = e.code();
+        match code {
+            DXGI_ERROR_ACCESS_LOST | E_ACCESSDENIED | DXGI_ERROR_SESSION_DISCONNECTED => {
+                self.transient_since = None;
+            }
+            DXGI_ERROR_NOT_CURRENTLY_AVAILABLE | DXGI_ERROR_UNSUPPORTED | E_FAIL if started => {
+                // Other failures may outlive the desktop switch. Don't show
+                // a frozen image indefinitely if the output really changed.
+                if self
+                    .transient_since
+                    .get_or_insert_with(Instant::now)
+                    .elapsed()
+                    > Duration::from_secs(8)
+                {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        self.dup = None;
+        self.acquired = false;
+        self.retry = Instant::now() + Duration::from_millis(250);
+        true
+    }
+}
+
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        if self.acquired {
+            if let Some(d) = &self.dup {
+                unsafe {
+                    let _ = d.ReleaseFrame();
+                }
+            }
+        }
+    }
 }
 pub(crate) fn run_inner(
     s: &Settings,
@@ -589,16 +701,17 @@ pub(crate) fn run_inner(
             .cast::<ID3D11Multithread>()?
             .SetMultithreadProtected(true);
         let adapter = device.cast::<IDXGIDevice>()?.GetAdapter()?;
-        let target = adapter.EnumOutputs(screen.index)?.cast::<IDXGIOutput1>()?;
-        if String::from_utf16_lossy(&target.GetDesc()?.DeviceName).trim_end_matches('\0')
-            != screen.name
-        {
-            return Err(error("Ecranul s-a schimbat."));
-        }
-        let dup = if kind != Source::Desktop {
-            None
-        } else {
-            Some(target.DuplicateOutput(&device)?)
+        let use_desktop = kind == Source::Desktop;
+        #[cfg(test)]
+        let use_desktop = use_desktop || kind == Source::DesktopSwitch;
+        let mut desktop = Desktop {
+            dup: None,
+            acquired: false,
+            fresh: true,
+            retry: Instant::now(),
+            transient_since: None,
+            #[cfg(test)]
+            simulate: kind == Source::DesktopSwitch,
         };
         let mut encoder = Encoder::new(&device, w, h, s)?;
         let video: ID3D11VideoDevice = device.cast()?;
@@ -646,7 +759,7 @@ pub(crate) fn run_inner(
             0,
         )?;
         #[cfg(test)]
-        if kind != Source::Desktop {
+        if !use_desktop {
             let mut data = vec![0u32; (screen.width * screen.height) as usize];
             if kind == Source::Motion {
                 // Upload once. Move a viewport over the textured image on the GPU.
@@ -713,7 +826,8 @@ pub(crate) fn run_inner(
         let mut last = next;
         let mut index = 0;
         let mut have_image = false;
-        let mut acquired = false;
+        #[cfg(test)]
+        let mut resumed = false;
         while !stop() {
             let before = encoder.received;
             encoder.drain(&mut output)?;
@@ -740,84 +854,83 @@ pub(crate) fn run_inner(
             if have_image && next.elapsed() >= Duration::from_secs(2) {
                 return Err(error("Codificatorul video a rămas în urmă."));
             }
-            let mut frame = None;
-            let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
-            match dup.as_ref().map_or(Ok(()), |d| {
-                // DXGI only needs to maintain a copy for the application between
-                // ReleaseFrame and AcquireNextFrame. Keep that interval short.
-                if acquired {
-                    d.ReleaseFrame()?;
-                    acquired = false;
+            let changed = if use_desktop {
+                match desktop.acquire(
+                    &adapter,
+                    &device,
+                    screen,
+                    &ctx,
+                    &source,
+                    &mut cursor,
+                    encoder.sent,
+                ) {
+                    Ok(changed) => changed,
+                    Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => false,
+                    Err(e) if desktop.recover(&e, have_image) => {
+                        if let Some(c) = &mut cursor {
+                            c.w = 0;
+                        }
+                        false
+                    }
+                    Err(e) => return Err(e),
                 }
-                d.AcquireNextFrame(if have_image { 0 } else { 80 }, &mut info, &mut frame)
-            }) {
-                Ok(()) => {
-                    if let Some(dup) = &dup {
-                        acquired = true;
-                        if !have_image || info.LastPresentTime != 0 {
-                            let src: ID3D11Texture2D =
-                                frame.ok_or_else(|| error("Cadru DXGI gol."))?.cast()?;
-                            ctx.CopyResource(&source, &src);
-                        } else if cursor.is_none() {
-                            encoder.submit(&slots[index].texture)?;
-                            next += period;
-                            continue;
-                        }
-                        if let Some(cursor) = &mut cursor {
-                            cursor.update(dup, &ctx, &info)?;
-                        }
-                    }
-                    #[cfg(test)]
-                    if kind == Source::Motion {
-                        let t = encoder.sent as f64 * 0.031;
-                        let (dx, dy) = (screen.width as i32 / 4, screen.height as i32 / 4);
-                        let x = (dx as f64 * (0.5 + 0.5 * t.sin())) as i32;
-                        let y = (dy as f64 * (0.5 + 0.5 * (t * 0.73).cos())) as i32;
-                        context.VideoProcessorSetStreamSourceRect(
-                            &processor,
-                            0,
-                            true,
-                            Some(&RECT {
-                                left: x,
-                                top: y,
-                                right: x + screen.width as i32 - dx,
-                                bottom: y + screen.height as i32 - dy,
-                            }),
-                        );
-                    }
-                    index = (index + 1) % slots.len();
-                    let stream =
-                        |view: &ID3D11VideoProcessorInputView| D3D11_VIDEO_PROCESSOR_STREAM {
-                            Enable: true.into(),
-                            pInputSurface: ManuallyDrop::new(Some(view.clone())),
-                            ..Default::default()
-                        };
-                    let mut streams = [stream(&input), Default::default()];
-                    let mut len = 1;
-                    if let Some(c) = &cursor {
-                        if c.overlay(screen, (w, h), &context, &processor) {
-                            streams[1] = stream(&c.view);
-                            len = 2;
-                        }
-                    }
-                    let r = context.VideoProcessorBlt(
+            } else {
+                true
+            };
+            if !changed && !have_image {
+                // Capture may itself start while consent is pending.
+                last = Instant::now();
+                thread::sleep(Duration::from_millis(25));
+                continue;
+            }
+            if changed {
+                #[cfg(test)]
+                if kind == Source::DesktopSwitch && encoder.sent >= 330 {
+                    resumed = true;
+                }
+                #[cfg(test)]
+                if kind == Source::Motion {
+                    let t = encoder.sent as f64 * 0.031;
+                    let (dx, dy) = (screen.width as i32 / 4, screen.height as i32 / 4);
+                    let x = (dx as f64 * (0.5 + 0.5 * t.sin())) as i32;
+                    let y = (dy as f64 * (0.5 + 0.5 * (t * 0.73).cos())) as i32;
+                    context.VideoProcessorSetStreamSourceRect(
                         &processor,
-                        &slots[index].view,
-                        encoder.sent as u32,
-                        &streams[..len],
+                        0,
+                        true,
+                        Some(&RECT {
+                            left: x,
+                            top: y,
+                            right: x + screen.width as i32 - dx,
+                            bottom: y + screen.height as i32 - dy,
+                        }),
                     );
-                    for stream in &mut streams {
-                        ManuallyDrop::drop(&mut stream.pInputSurface);
-                    }
-                    r?;
-                    have_image = true;
                 }
-                Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
-                    if !have_image {
-                        continue;
+                index = (index + 1) % slots.len();
+                let stream = |view: &ID3D11VideoProcessorInputView| D3D11_VIDEO_PROCESSOR_STREAM {
+                    Enable: true.into(),
+                    pInputSurface: ManuallyDrop::new(Some(view.clone())),
+                    ..Default::default()
+                };
+                let mut streams = [stream(&input), Default::default()];
+                let mut len = 1;
+                if let Some(c) = &cursor {
+                    if c.overlay(screen, (w, h), &context, &processor) {
+                        streams[1] = stream(&c.view);
+                        len = 2;
                     }
                 }
-                Err(e) => return Err(e),
+                let r = context.VideoProcessorBlt(
+                    &processor,
+                    &slots[index].view,
+                    encoder.sent as u32,
+                    &streams[..len],
+                );
+                for stream in &mut streams {
+                    ManuallyDrop::drop(&mut stream.pInputSurface);
+                }
+                r?;
+                have_image = true;
             }
             if encoder.sent == 0 {
                 next = Instant::now();
@@ -825,10 +938,9 @@ pub(crate) fn run_inner(
             encoder.submit(&slots[index].texture)?;
             next += period;
         }
-        if acquired {
-            if let Some(d) = dup {
-                let _ = d.ReleaseFrame();
-            }
+        #[cfg(test)]
+        if kind == Source::DesktopSwitch {
+            assert!(resumed, "No new desktop frame after simulated access loss");
         }
         Ok(())
     }
