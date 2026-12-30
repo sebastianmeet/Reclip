@@ -3,14 +3,15 @@ use std::{collections::HashMap, mem, ptr};
 use tiny_skia::*;
 use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*};
 
-pub const LIME: u32 = 0xbdf968;
+pub const ACCENT: u32 = 0xbda5ff;
+pub const MINT: u32 = 0x83ecbc;
 pub const WHITE: u32 = 0xf5f6f8;
-pub const MUTED: u32 = 0xa6acb9;
-pub const PANEL: u32 = 0x191b20;
-pub const BG: u32 = 0x101115;
-pub const LINE: u32 = 0x2b2e35;
-pub const BTN: u32 = 0x24272e;
-pub const BLACK: u32 = 0x132007;
+pub const MUTED: u32 = 0xaaa7ba;
+pub const PANEL: u32 = 0x19181f;
+pub const BG: u32 = 0x101014;
+pub const LINE: u32 = 0x302e39;
+pub const BTN: u32 = 0x25242d;
+pub const BLACK: u32 = 0x171125;
 pub const RED: u32 = 0xff988d;
 pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
@@ -23,7 +24,13 @@ pub fn art() -> Option<Pixmap> {
     let info = reader.next_frame(&mut raw).ok()?;
     let mut pic = Pixmap::new(info.width, info.height)?;
     let n = info.color_type.samples();
-    for (d, src) in pic.data_mut().chunks_exact_mut(4).zip(raw.chunks_exact(n)) {
+    for (d, src) in pic
+        .data_mut()
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(raw.chunks_exact(n))
+    {
         d.copy_from_slice(&[src[2], src[1], src[0], 255]);
     }
     Some(pic)
@@ -179,7 +186,7 @@ impl Canvas {
         p.line_to(65., 47.);
         p.close();
         let mut paint = Paint::default();
-        paint.set_color(color(LIME));
+        paint.set_color(color(ACCENT));
         let tf = self.tf();
         self.pixels()
             .fill_path(&p.finish().unwrap(), &paint, FillRule::Winding, tf, None);
@@ -235,6 +242,32 @@ impl Canvas {
         self.text(a, s, sz, 1, c, DT_CENTER);
     }
     pub fn icon(&mut self, x: i32, y: i32, s: &str, sz: i32, c: u32) {
+        if s == "\u{e8b7}" {
+            let mut folder = PathBuilder::new();
+            folder.move_to(-8., -5.);
+            folder.quad_to(-8., -7., -6., -7.);
+            folder.line_to(-2., -7.);
+            folder.line_to(0., -5.);
+            folder.line_to(6., -5.);
+            folder.quad_to(8., -5., 8., -3.);
+            folder.line_to(8., 5.);
+            folder.quad_to(8., 7., 6., 7.);
+            folder.line_to(-6., 7.);
+            folder.quad_to(-8., 7., -8., 5.);
+            folder.close();
+            folder.move_to(-8., -2.);
+            folder.line_to(8., -2.);
+            let mut paint = Paint::default();
+            paint.set_color(color(c));
+            let tf = self.tf().pre_translate(x as f32, y as f32);
+            let pen = Stroke {
+                width: 1.4,
+                ..Default::default()
+            };
+            self.pixels()
+                .stroke_path(&folder.finish().unwrap(), &paint, &pen, tf, None);
+            return;
+        }
         self.text((x - 17, y - 18, 34, 36), s, sz, 3, c, DT_CENTER);
     }
     pub fn finish(&mut self) {
@@ -294,7 +327,7 @@ impl Canvas {
     #[cfg(test)]
     pub fn write(&mut self, name: &str) {
         let mut data = self.pixels().data_mut().to_vec();
-        for p in data.chunks_exact_mut(4) {
+        for p in data.as_chunks_mut::<4>().0 {
             p.swap(0, 2);
             p[3] = 255;
         }

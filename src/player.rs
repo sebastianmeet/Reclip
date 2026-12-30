@@ -15,6 +15,10 @@ pub struct Player {
     pub to: f64,
     pub position: f64,
     pub playing: bool,
+    pub muted: bool,
+    // MFPlay can finish opening after a pause or report the previous state
+    // while a seek is in flight. Preserve the user's requested transport.
+    starting: Option<Instant>,
     pending: Option<(f64, Instant)>,
     video: IMFPMediaPlayer,
     child: HWND,
@@ -55,6 +59,8 @@ impl Player {
                 position: 0.,
                 clip,
                 playing: true,
+                muted: false,
+                starting: Some(Instant::now()),
                 pending: None,
                 video: media.unwrap(),
                 child,
@@ -85,7 +91,19 @@ impl Player {
                 }
             }
             if let Ok(state) = self.video.GetState() {
-                self.playing = state == MFP_MEDIAPLAYER_STATE_PLAYING;
+                if state == MFP_MEDIAPLAYER_STATE_PLAYING {
+                    self.starting = None;
+                    if !self.playing {
+                        let _ = self.video.Pause();
+                    }
+                } else if self
+                    .starting
+                    .is_none_or(|t| t.elapsed() > Duration::from_secs(5))
+                    && self.pending.is_none()
+                {
+                    self.playing = false;
+                    self.starting = None;
+                }
             }
         }
     }
@@ -115,6 +133,14 @@ impl Player {
             let _ = self.video.Pause();
         }
         self.playing = false;
+        self.starting = None;
+    }
+    pub fn mute(&mut self) {
+        unsafe {
+            if self.video.SetMute(!self.muted).is_ok() {
+                self.muted = !self.muted;
+            }
+        }
     }
     pub fn toggle(&mut self) {
         if self.playing {
@@ -124,6 +150,7 @@ impl Player {
                 let _ = self.video.Play();
             }
             self.playing = true;
+            self.starting = Some(Instant::now());
         }
     }
 }
@@ -137,12 +164,28 @@ impl Drop for Player {
 }
 
 pub fn choose_folder(parent: HWND) -> Option<std::path::PathBuf> {
+    choose(parent, true)
+}
+pub fn choose(parent: HWND, folder: bool) -> Option<std::path::PathBuf> {
     use windows::Win32::{System::Com::*, UI::Shell::*};
     unsafe {
         let dlg: IFileOpenDialog =
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-        dlg.SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)
-            .ok()?;
+        dlg.SetOptions(
+            if folder {
+                FOS_PICKFOLDERS
+            } else {
+                FOS_FILEMUSTEXIST
+            } | FOS_FORCEFILESYSTEM
+                | FOS_PATHMUSTEXIST,
+        )
+        .ok()?;
+        if !folder {
+            let title = wide(crate::lang::tr(
+                "Alege fișierul JSON Google OAuth pentru desktop",
+            ));
+            dlg.SetTitle(PCWSTR(title.as_ptr())).ok()?;
+        }
         dlg.Show(windows::Win32::Foundation::HWND(parent)).ok()?;
         let result = dlg
             .GetResult()

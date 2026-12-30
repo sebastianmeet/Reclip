@@ -6,7 +6,9 @@ use crate::{
     lang::{self, tr},
     player::{self, Player},
     session::Session,
-    startup, view,
+    startup,
+    studio::{self, Catalog, Details, Health, LIMITS, PAGE, SCREEN, TRACK},
+    view, youtube,
 };
 use std::{
     cell::RefCell,
@@ -15,7 +17,7 @@ use std::{
     path::PathBuf,
     ptr::{null, null_mut},
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{self, Receiver, Sender},
         Arc,
     },
@@ -35,6 +37,7 @@ const TRAY: u32 = WM_APP + 2;
 const RESTORE: u32 = WM_APP + 3;
 const RESIZE: u32 = WM_APP + 4;
 const ID: i32 = 43;
+mod editor;
 #[cfg(not(test))]
 const CLASS: &str = "Reclip.Rust.Win10";
 #[cfg(test)]
@@ -73,8 +76,26 @@ pub enum Action {
     Exit,
     Record,
     Save,
+    Quick,
+    QuickSave(usize),
+    Mark,
+    Search,
+    ClearSearch,
+    Filter(bool),
+    Star,
+    Rename,
+    DragIn,
+    DragOut,
+    Jump(u64),
+    PrevMark,
+    NextMark,
+    Target,
+    CopyClip,
+    Youtube,
+    YoutubeSetup,
+    YoutubeStatus,
+    Mute,
     Seconds,
-    Quality,
     Sound,
     Mic,
     OpenFolder,
@@ -112,8 +133,12 @@ pub enum Action {
 use Action::*;
 enum Notice {
     Alert(String),
-    Saved(Result<PathBuf, String>, bool),
-    Poster(usize, PathBuf, Vec<u8>),
+    Saved(Result<PathBuf, String>, bool, Details, bool),
+    Wave(usize, Vec<u8>),
+    Progress(u32),
+    Prepared(Option<PathBuf>, Details),
+    Uploaded(Result<youtube::Upload, &'static str>),
+    Poster(usize, PathBuf, u32, u32, Vec<u8>),
     Library(usize, Vec<files::Clip>),
 }
 
@@ -133,10 +158,25 @@ pub struct App {
     tx: Channel,
     rx: Receiver<Notice>,
     generation: Arc<AtomicUsize>,
+    poster_id: Arc<AtomicUsize>,
     pub settings: Settings,
     pub screens: Vec<Screen>,
     pub session: Option<Session>,
     pub clips: Vec<files::Clip>,
+    all: Vec<files::Clip>,
+    pub catalog: Catalog,
+    pub query: String,
+    pub favorites: bool,
+    input: Option<editor::Input>,
+    pub target: usize,
+    pub wave: Vec<u8>,
+    wave_id: Arc<AtomicUsize>,
+    pub uploaded: Option<youtube::Upload>,
+    pub upload: Option<Arc<AtomicBool>>,
+    pub progress: u32,
+    pub last_export: Option<PathBuf>,
+    health: Health,
+    health_ticks: u32,
     pub thumbs: HashMap<PathBuf, Pixmap>,
     pub art: Option<Pixmap>,
     pub canvas: Option<Canvas>,
@@ -149,6 +189,8 @@ pub struct App {
     pub disk: String,
     pub toast: String,
     pub bound: bool,
+    pub bindings: [bool; 4],
+    pub key_index: usize,
     pub saving: bool,
     pub trimming: bool,
     pub listening: bool,
@@ -217,10 +259,25 @@ impl App {
             tx: Channel(hwnd as usize, tx),
             rx,
             generation: Default::default(),
+            poster_id: Default::default(),
             settings,
             screens,
             session: None,
             clips: vec![],
+            all: vec![],
+            catalog: Catalog::load(config::data_dir().join("studio.json")),
+            query: String::new(),
+            favorites: false,
+            input: None,
+            target: 0,
+            wave: vec![],
+            wave_id: Default::default(),
+            uploaded: None,
+            upload: None,
+            progress: 0,
+            last_export: None,
+            health: Default::default(),
+            health_ticks: 0,
             thumbs: HashMap::new(),
             art: None,
             canvas: None,
@@ -233,6 +290,8 @@ impl App {
             disk: String::new(),
             toast: String::new(),
             bound: false,
+            bindings: [false; 4],
+            key_index: 0,
             saving: false,
             trimming: false,
             listening: false,
@@ -307,10 +366,10 @@ impl App {
             let (w, h) = client(self.hwnd);
             let (k, x, y) = layout(w, h);
             p.place(
-                x + (35. * k) as i32,
-                y + (142. * k) as i32,
-                (1050. * k) as i32,
-                (492. * k) as i32,
+                x + (SCREEN.0 as f32 * k) as i32,
+                y + (SCREEN.1 as f32 * k) as i32,
+                (SCREEN.2 as f32 * k) as i32,
+                (SCREEN.3 as f32 * k) as i32,
             );
         }
     }
@@ -365,38 +424,40 @@ impl App {
         self.storage();
     }
     fn posters(&mut self) {
-        if self.tab == 2
-            || self.player.is_some()
-            || unsafe { IsIconic(self.hwnd) != 0 || IsWindowVisible(self.hwnd) == 0 }
-        {
+        let current = self.poster_id.clone();
+        let id = current.fetch_add(1, Ordering::Relaxed) + 1;
+        if self.tab == 2 || unsafe { IsIconic(self.hwnd) != 0 || IsWindowVisible(self.hwnd) == 0 } {
             return;
         }
-        let count = if self.tab == 0 { 3 } else { 6 };
         let paths: Vec<_> = self
             .clips
             .iter()
-            .skip(self.page * 6)
-            .take(count)
+            .skip(self.page * PAGE)
+            .take(PAGE)
             .map(|c| c.path.clone())
             .collect();
         self.thumbs.retain(|k, _| paths.contains(k));
         let pending: Vec<_> = paths
             .into_iter()
-            .filter(|p| !self.thumbs.contains_key(p))
+            .enumerate()
+            .filter(|(i, p)| {
+                self.thumbs
+                    .get(p)
+                    .is_none_or(|thumb| *i == 0 && thumb.width() < 720)
+            })
             .collect();
         if pending.is_empty() {
             return;
         }
-        let current = self.generation.clone();
-        let id = current.load(Ordering::Relaxed);
         let tx = self.tx.clone();
         thread::spawn(move || {
-            for path in pending {
+            for (i, path) in pending {
                 if current.load(Ordering::Relaxed) != id {
                     break;
                 }
-                if let Some(data) = files::thumbnail(&path) {
-                    tx.send(Notice::Poster(id, path, data));
+                let (w, h) = if i == 0 { (720, 406) } else { (256, 144) };
+                if let Some(data) = files::poster(&path, w, h) {
+                    tx.send(Notice::Poster(id, path, w, h, data));
                 }
             }
         });
@@ -405,19 +466,45 @@ impl App {
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 Notice::Alert(s) => self.message(&s),
-                Notice::Saved(r, is_trim) => {
+                Notice::Wave(id, levels) if id == self.wave_id.load(Ordering::Relaxed) => {
+                    self.wave = levels
+                }
+                Notice::Progress(n) => self.progress = n,
+                Notice::Prepared(path, meta) => {
+                    self.trimming = false;
+                    if let Some(path) = path {
+                        if !meta.marks.is_empty() && self.catalog.set(&path, meta).is_err() {
+                            self.message("Clipul s-a salvat, dar nu am putut salva marcajele.");
+                        }
+                        self.last_export = Some(path);
+                        if unsafe { IsIconic(self.hwnd) == 0 && IsWindowVisible(self.hwnd) != 0 } {
+                            self.reload();
+                        }
+                    }
+                }
+                Notice::Uploaded(r) => self.upload_finished(r),
+                Notice::Saved(r, is_trim, meta, chat) => {
                     if is_trim {
                         self.trimming = false;
                     } else {
                         self.saving = false;
                     }
                     match r {
-                        Ok(_) => {
+                        Ok(path) => {
+                            let stored =
+                                meta.marks.is_empty() || self.catalog.set(&path, meta).is_ok();
+                            if is_trim {
+                                self.last_export = Some(path);
+                            }
                             if self.settings.save_sound && !play_saved() {
                                 log("PlaySoundW failed");
                             }
-                            if self.settings.notify || is_trim {
-                                self.message(if is_trim {
+                            if !stored {
+                                self.message("Clipul s-a salvat, dar nu am putut salva marcajele.");
+                            } else if self.settings.notify || is_trim {
+                                self.message(if chat {
+                                    "MP4 gata. Apasă „Copiază exportul”, apoi Ctrl+V în chat."
+                                } else if is_trim {
                                     "Decupaj salvat. Originalul a fost păstrat."
                                 } else {
                                     "Clip salvat în bibliotecă."
@@ -436,13 +523,14 @@ impl App {
                     }
                 }
                 Notice::Library(id, clips) if id == self.generation.load(Ordering::Relaxed) => {
-                    self.clips = clips;
-                    self.page = self.page.min(self.clips.len().saturating_sub(1) / 6);
-                    self.posters();
+                    self.all = clips;
+                    self.filter();
                 }
-                Notice::Poster(id, path, data) if id == self.generation.load(Ordering::Relaxed) => {
+                Notice::Poster(id, path, w, h, data)
+                    if id == self.poster_id.load(Ordering::Relaxed) =>
+                {
                     if let Some(pic) =
-                        Pixmap::from_vec(data, tiny_skia::IntSize::from_wh(400, 210).unwrap())
+                        Pixmap::from_vec(data, tiny_skia::IntSize::from_wh(w, h).unwrap())
                     {
                         self.thumbs.insert(path, pic);
                     }
@@ -453,7 +541,7 @@ impl App {
         if self.session.as_ref().is_some_and(Session::finished) {
             self.stop();
         }
-        if self.closing && !self.saving && !self.trimming {
+        if self.closing && !self.saving && !self.trimming && self.upload.is_none() {
             unsafe {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
             }
@@ -462,10 +550,14 @@ impl App {
     }
     fn stop(&mut self) {
         unsafe {
-            if self.bound {
-                UnregisterHotKey(self.hwnd, ID);
+            for (i, active) in self.bindings.iter_mut().enumerate() {
+                if *active {
+                    UnregisterHotKey(self.hwnd, ID + i as i32);
+                }
+                *active = false;
             }
             KillTimer(self.hwnd, 1);
+            KillTimer(self.hwnd, 4);
         }
         self.bound = false;
         self.session.take();
@@ -482,17 +574,20 @@ impl App {
             self.message("Ecran deconectat. Alege un alt ecran în Setări.");
             return;
         };
-        self.bound = unsafe {
-            RegisterHotKey(
-                self.hwnd,
-                ID,
-                self.settings.modifiers | MOD_NOREPEAT,
-                self.settings.virtual_key,
-            ) != 0
-        };
-        if !self.bound {
-            self.message("Scurtătura este ocupată. Poți salva din aplicație.");
+        let mut conflicts = vec![];
+        for (i, (key, mods)) in self.settings.shortcuts().into_iter().enumerate() {
+            if key == 0 {
+                continue;
+            }
+            self.bindings[i] =
+                unsafe { RegisterHotKey(self.hwnd, ID + i as i32, mods | MOD_NOREPEAT, key) != 0 };
+            if !self.bindings[i] {
+                conflicts.push(config::key_name(key, mods));
+            }
         }
+        self.bound = self.bindings[0];
+        self.health = Health::default();
+        self.health_ticks = 0;
         let tx = self.tx.clone();
         self.session = Some(Session::start(
             self.settings.clone(),
@@ -500,27 +595,42 @@ impl App {
             Arc::new(move |msg| tx.send(Notice::Alert(msg))),
         ));
         unsafe {
+            SetTimer(self.hwnd, 4, 4000, None);
             if IsIconic(self.hwnd) == 0 && IsWindowVisible(self.hwnd) != 0 {
                 SetTimer(self.hwnd, 1, 500, None);
             }
         }
         self.tray(NIM_MODIFY, None);
+        if !conflicts.is_empty() {
+            self.message(&format!(
+                "{}: {}",
+                tr("Scurtături ocupate"),
+                conflicts.join(", ")
+            ));
+        }
         self.draw();
     }
-    fn save(&mut self) {
+    fn save(&mut self, seconds: u32) {
         if self.saving {
+            self.message("Se salvează…");
             return;
         }
-        let Some(clip) = self.session.as_ref().and_then(Session::snapshot) else {
+        let Some(clip) = self.session.as_ref().and_then(|s| s.snapshot(seconds)) else {
             self.message("Pornește captura și așteaptă primele cadre.");
             return;
         };
         self.saving = true;
         let tx = self.tx.clone();
         let s = self.settings.clone();
+        let meta = Details {
+            marks: clip.video.marks_ms.clone(),
+            ..Default::default()
+        };
         thread::spawn(move || {
             tx.send(Notice::Saved(
                 files::save(&s, clip).map_err(|e| e.to_string()),
+                false,
+                meta,
                 false,
             ))
         });
@@ -572,6 +682,10 @@ impl App {
                 lang::set(s.english);
             }
             Key => {
+                let Some(i) = show_menu(hwnd, &self.quick_names(), 10) else {
+                    return;
+                };
+                self.key_index = i;
                 self.listening = true;
                 self.draw();
                 return;
@@ -613,23 +727,6 @@ impl App {
                     s.encoder = ENCODERS[i].into();
                 }
             }
-            Quality => {
-                let names = [
-                    "Nativă · 60 FPS",
-                    "Nativă · 30 FPS",
-                    "Max. 1080p · 60 FPS",
-                    "Max. 1080p · 30 FPS",
-                    "Max. 720p · 60 FPS",
-                    "Max. 720p · 30 FPS",
-                ];
-                if let Some(i) = choose(
-                    &names,
-                    idx(&heights, s.height) * 2 + usize::from(s.fps == 30),
-                ) {
-                    s.height = heights[i / 2];
-                    s.fps = if i % 2 == 0 { 60 } else { 30 };
-                }
-            }
             Monitor => {
                 self.screens = gpu::screens().unwrap_or_default();
                 let names = self.screens.iter().map(|d| d.label()).collect::<Vec<_>>();
@@ -653,11 +750,18 @@ impl App {
         }
         if a == Folder {
             self.page = 0;
+            self.last_export = None;
+            self.query.clear();
+            self.favorites = false;
             self.reload();
         }
         self.settings_changed();
     }
     fn key(&mut self, key: u32) -> bool {
+        if !self.listening && self.tab != 2 && key == 70 && unsafe { GetKeyState(17) < 0 } {
+            self.begin_edit(Search);
+            return true;
+        }
         if key == 27 {
             self.listening = false;
             self.toast.clear();
@@ -675,6 +779,12 @@ impl App {
         if matches!(key,16..=18|160..=165) {
             return true;
         }
+        if key == 46 && self.key_index > 0 {
+            self.settings.extra_keys[self.key_index - 1] = (0, 0);
+            self.listening = false;
+            self.settings_changed();
+            return true;
+        }
         let down = |v| unsafe { GetKeyState(v) < 0 };
         let mods = down(18) as u32 + 2 * down(17) as u32 + 4 * down(16) as u32;
         if !((112..=122).contains(&key)
@@ -684,6 +794,16 @@ impl App {
             self.message("Alege F1–F11 sau Ctrl / Alt și o literă ori cifră.");
             return true;
         }
+        if self
+            .settings
+            .shortcuts()
+            .iter()
+            .enumerate()
+            .any(|(i, k)| i != self.key_index && *k == (key, mods))
+        {
+            self.message("Scurtătura este deja folosită.");
+            return true;
+        }
         unsafe {
             if RegisterHotKey(self.hwnd, ID, mods | MOD_NOREPEAT, key) == 0 {
                 self.message("Scurtătura este deja folosită.");
@@ -691,25 +811,30 @@ impl App {
             }
             UnregisterHotKey(self.hwnd, ID);
         }
-        self.settings.virtual_key = key;
-        self.settings.modifiers = mods;
+        if self.key_index == 0 {
+            self.settings.virtual_key = key;
+            self.settings.modifiers = mods;
+        } else {
+            self.settings.extra_keys[self.key_index - 1] = (key, mods);
+        }
         self.listening = false;
         self.toast.clear();
         self.settings_changed();
         true
     }
     fn leave(&mut self) {
-        if self.pressed == Seek {
+        if matches!(self.pressed, Seek | DragIn | DragOut) {
             self.pressed = NoneYet;
             unsafe {
                 ReleaseCapture();
             }
         }
         if self.player.take().is_some() {
+            self.wave_id.fetch_add(1, Ordering::Relaxed);
+            self.wave.clear();
             unsafe {
                 KillTimer(self.hwnd, 3);
             }
-            self.posters();
         }
     }
     fn open_path(&self, path: &std::path::Path) {
@@ -731,8 +856,45 @@ impl App {
         match a {
             Back => self.leave(),
             Pause => p.toggle(),
-            Seek => {
-                if let Err(e) = p.seek((x - 96) as f64 / 855. * p.clip.len, self.pressed == Seek) {
+            Mute => p.mute(),
+            Seek | DragIn | DragOut | Jump(_) | PrevMark | NextMark => {
+                let mut t =
+                    (((x - TRACK.0) as f64 / TRACK.1 as f64) * p.clip.len).clamp(0., p.clip.len);
+                match a {
+                    Jump(ms) => t = ms as f64 / 1000.,
+                    PrevMark | NextMark => {
+                        let marks = self.catalog.get(&p.clip.path).marks;
+                        let current = (p.position * 1000.) as u64;
+                        let ms = if a == PrevMark {
+                            marks
+                                .iter()
+                                .rev()
+                                .find(|&&v| v + 300 < current)
+                                .or_else(|| marks.last())
+                        } else {
+                            marks
+                                .iter()
+                                .find(|&&v| v > current + 150)
+                                .or_else(|| marks.first())
+                        };
+                        let Some(ms) = ms else {
+                            return;
+                        };
+                        t = *ms as f64 / 1000.;
+                    }
+                    DragIn => {
+                        p.pause();
+                        p.from = t.min((p.to - 0.2).max(0.));
+                        t = p.from;
+                    }
+                    DragOut => {
+                        p.pause();
+                        p.to = t.max(p.from + 0.2).min(p.clip.len);
+                        t = p.to;
+                    }
+                    _ => {}
+                }
+                if let Err(e) = p.seek(t, matches!(self.pressed, Seek | DragIn | DragOut)) {
                     log(&format!("Seek: {e}"));
                     self.message("Nu pot schimba poziția în clip.");
                 }
@@ -759,15 +921,20 @@ impl App {
                 p.from = 0.;
                 p.to = p.clip.len;
             }
-            Trim if !self.trimming => {
+            Trim if !self.trimming && p.to - p.from >= 0.19 => {
                 self.trimming = true;
                 p.pause();
                 let (path, start, end) = (p.clip.path.clone(), p.from, p.to);
+                let details = self.catalog.get(&path).selection(start, end);
+                let limit = LIMITS[self.target];
+                self.last_export = None;
                 let tx = self.tx.clone();
                 thread::spawn(move || {
                     tx.send(Notice::Saved(
-                        files::trim(&path, start, end).map_err(|e| e.to_string()),
+                        files::export(&path, start, end, limit).map_err(|e| e.to_string()),
                         true,
+                        details,
+                        limit != 0,
                     ))
                 });
             }
@@ -777,7 +944,7 @@ impl App {
                     .arg(&p.clip.path)
                     .spawn();
             }
-            Delete if !self.trimming => {
+            Delete if !self.trimming && self.upload.is_none() => {
                 p.pause();
                 let path = p.clip.path.clone();
                 if unsafe {
@@ -792,6 +959,10 @@ impl App {
                     self.leave();
                     if !player::recycle(self.hwnd, &path) {
                         self.message("Nu am putut șterge clipul.");
+                    } else {
+                        if self.last_export.as_ref() == Some(&path) {
+                            self.last_export = None;
+                        }
                     }
                     self.reload();
                 }
@@ -829,7 +1000,36 @@ impl App {
                 self.reload();
             }
             Record => self.toggle(),
-            Save => self.save(),
+            Save => self.save(self.settings.seconds),
+            Mark => self.mark(),
+            QuickSave(i) => self.shortcut(i),
+            Quick => {
+                if let Some(i) = show_menu(self.hwnd, &self.quick_names(), 10) {
+                    self.shortcut(i);
+                }
+            }
+            Star => self.star(),
+            Filter(fav) => {
+                self.favorites = fav;
+                self.page = 0;
+                self.filter();
+            }
+            ClearSearch => {
+                self.query.clear();
+                self.page = 0;
+                self.filter();
+            }
+            Search | Rename => self.begin_edit(a),
+            Target => {
+                let names = ["Fără limită", "10 MB", "25 MB", "50 MB"].map(str::to_owned);
+                if let Some(i) = show_menu(self.hwnd, &names, self.target) {
+                    self.target = i;
+                }
+            }
+            CopyClip => self.copy_clip(),
+            Youtube => self.youtube(),
+            YoutubeSetup => self.youtube_setup(),
+            YoutubeStatus => self.youtube_status(),
             Dismiss => {}
             OpenFolder => {
                 if fs::create_dir_all(&self.settings.folder).is_ok() {
@@ -845,14 +1045,16 @@ impl App {
                 } else {
                     self.page.saturating_sub(1)
                 };
-                self.reload();
+                self.posters();
             }
             Clip(i) => {
                 if let Some(clip) = self.clips.get(i).cloned() {
                     match Player::new(self.hwnd, clip.clone()) {
                         Ok(player) => {
+                            self.leave();
                             self.player = Some(player);
                             self.place_player();
+                            self.load_wave();
                             unsafe {
                                 SetTimer(self.hwnd, 3, 200, None);
                             }
@@ -872,9 +1074,8 @@ impl App {
                     self.message("Nu există erori în jurnal.");
                 }
             }
-            Back | Pause | Seek | MarkIn | MarkOut | Reset | Trim | Delete | Reveal => {
-                self.player_action(a, x)
-            }
+            Back | Pause | Seek | MarkIn | MarkOut | Reset | Trim | Delete | Reveal | DragIn
+            | DragOut | PrevMark | NextMark | Jump(_) | Mute => self.player_action(a, x),
             _ => self.change(a),
         }
         self.hover = NoneYet;
@@ -945,7 +1146,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     return side as isize;
                 }
             }
-            if my < 68 && (!(395..735).contains(&mx) && mx < 963 || mx > 1114) {
+            if my < 68 && !(304..=1114).contains(&mx) {
                 return HTCAPTION as isize;
             }
             return HTCLIENT as isize;
@@ -973,7 +1174,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         let Ok(mut inner) = state.try_borrow_mut() else {
             // A modal shell dialog may dispatch nested messages. Coalesce delivery
             // instead of reposting repeatedly inside its message loop.
-            if matches!(msg, WM_HOTKEY | UPDATE | WM_CLOSE | WM_DISPLAYCHANGE)
+            if msg == WM_HOTKEY && (ID as usize..ID as usize + 4).contains(&w) {
+                SetTimer(hwnd, 50 + w - ID as usize, 100, None);
+                return true;
+            }
+            if matches!(msg, UPDATE | WM_CLOSE | WM_DISPLAYCHANGE)
                 || (msg == WM_WTSSESSION_CHANGE && w as u32 == WTS_SESSION_LOCK)
             {
                 SetTimer(hwnd, 100 + msg as usize, 100, None);
@@ -986,7 +1191,13 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         };
         match msg {
             WM_PAINT => app.paint(),
+            WM_PRINTCLIENT => {
+                if let Some(canvas) = &app.canvas {
+                    canvas.paint(w as HDC);
+                }
+            }
             RESIZE => {
+                app.end_edit(false);
                 if IsIconic(hwnd) != 0 || IsWindowVisible(hwnd) == 0 {
                     KillTimer(hwnd, 1);
                     KillTimer(hwnd, 3);
@@ -994,6 +1205,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     app.art = None;
                     app.thumbs.clear();
                     app.generation.fetch_add(1, Ordering::Relaxed);
+                    app.wave_id.fetch_add(1, Ordering::Relaxed);
+                    app.poster_id.fetch_add(1, Ordering::Relaxed);
                     if let Some(p) = &mut app.player {
                         p.pause();
                     }
@@ -1006,6 +1219,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     }
                     if app.player.is_some() {
                         app.place_player();
+                        if app.canvas.is_none() && app.wave.is_empty() {
+                            app.load_wave();
+                        }
                         SetTimer(hwnd, 3, 200, None);
                     }
                     if app.canvas.is_none() {
@@ -1042,7 +1258,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     app.message("Captura a fost oprită la blocarea sesiunii.");
                 }
             }
-            WM_CAPTURECHANGED | WM_CANCELMODE if app.pressed == Seek => {
+            WM_COMMAND if (w >> 16) as u32 == EN_CHANGE => app.update_query(),
+            WM_CAPTURECHANGED | WM_CANCELMODE if matches!(app.pressed, Seek | DragIn | DragOut) => {
                 app.pressed = NoneYet;
                 if GetCapture() == hwnd {
                     ReleaseCapture();
@@ -1053,19 +1270,24 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 app.draw();
             }
             WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP => {
+                if msg == WM_LBUTTONDOWN && app.input.is_some() {
+                    app.end_edit(true);
+                    SetFocus(hwnd);
+                }
                 let (x, y) = point(l);
                 let (x, y) = local(hwnd, x, y);
                 let hit = app.find(x, y);
-                if msg == WM_LBUTTONDOWN && hit == Seek {
+                if msg == WM_LBUTTONDOWN && matches!(hit, Seek | DragIn | DragOut) {
                     SetCapture(hwnd);
-                    app.pressed = Seek;
-                    app.action(Seek, x);
-                } else if app.pressed == Seek {
+                    app.pressed = hit;
+                    app.action(hit, x);
+                } else if matches!(app.pressed, Seek | DragIn | DragOut) {
+                    let drag = app.pressed;
                     if msg == WM_LBUTTONUP {
                         app.pressed = NoneYet;
                         ReleaseCapture();
                     }
-                    app.action(Seek, x);
+                    app.action(drag, x);
                 } else if msg == WM_MOUSEMOVE {
                     SetCursor(LoadCursorW(
                         null_mut(),
@@ -1085,17 +1307,21 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     }
                 }
             }
-            WM_MOUSEWHEEL if app.tab == 1 && app.player.is_none() => {
+            WM_MOUSEWHEEL if app.tab != 2 => {
                 let d = (w >> 16) as i16;
                 if d > 0 && app.page > 0 {
                     app.action(Prev, 0);
                 }
-                if d < 0 && app.page * 6 + 6 < app.clips.len() {
+                if d < 0 && (app.page + 1) * PAGE < app.clips.len() {
                     app.action(Next, 0);
                 }
             }
             WM_KEYDOWN | WM_SYSKEYDOWN => return app.key(w as u32),
-            WM_HOTKEY if w == ID as usize => app.save(),
+            WM_HOTKEY
+                if (ID as usize..ID as usize + 4).contains(&w) && app.bindings[w - ID as usize] =>
+            {
+                app.shortcut(w - ID as usize)
+            }
             UPDATE => app.receive(),
             WM_TIMER => match w {
                 #[cfg(test)]
@@ -1113,7 +1339,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     } else {
                         KillTimer(hwnd, 1);
                     }
-                    if app.player.is_none() {
+                    if app.player.as_ref().is_none_or(|p| !p.playing) {
                         app.draw();
                     }
                 }
@@ -1125,13 +1351,18 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 3 => {
                     if let Some(p) = app.player.as_mut() {
                         let old = (p.playing, p.position);
-                        if app.pressed != Seek {
+                        if !matches!(app.pressed, Seek | DragIn | DragOut) {
                             p.tick();
                         }
                         if old != (p.playing, p.position) {
                             app.draw();
                         }
                     }
+                }
+                4 => app.check_health(),
+                50..=53 => {
+                    KillTimer(hwnd, w);
+                    PostMessageW(hwnd, WM_HOTKEY, w - 50 + ID as usize, 0);
                 }
                 n if n >= 100 => {
                     KillTimer(hwnd, n);
@@ -1156,6 +1387,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                             "Pornește captura"
                         },
                         "Salvează clip",
+                        "Salvare rapidă",
+                        "Marchează",
                         "Deschide folderul",
                         "Ieșire",
                     ]
@@ -1163,17 +1396,22 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     if let Some(i) = show_menu(hwnd, &menu, 10) {
                         if i == 0 {
                             restore(hwnd);
-                        } else if i == 4 {
+                        } else if i == 6 {
+                            if app.upload.is_some() {
+                                app.message("Așteaptă încărcarea sau anuleaz-o din Studio.");
+                                return true;
+                            }
                             app.closing = true;
                             PostMessageW(hwnd, WM_CLOSE, 0, 0);
                         } else {
-                            app.action([NoneYet, Record, Save, OpenFolder][i], 0);
+                            app.action([NoneYet, Record, Save, Quick, Mark, OpenFolder][i], 0);
                         }
                     }
                 }
                 _ => {}
             },
             WM_CLOSE => {
+                app.end_edit(false);
                 if !app.closing {
                     app.listening = false;
                     ShowWindow(hwnd, SW_HIDE);
@@ -1181,7 +1419,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     return true;
                 }
                 app.stop();
-                if app.saving || app.trimming {
+                if app.saving || app.trimming || app.upload.is_some() {
                     app.closing = true;
                     app.message("Se finalizează exportul înainte de închidere.");
                 } else {
@@ -1301,6 +1539,23 @@ pub fn run() {
         }
         let mut msg = mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            if msg.message == WM_KEYDOWN
+                && matches!(msg.wParam, 13 | 27)
+                && STATE.with(|s| {
+                    let mut state = s.borrow_mut();
+                    let Some(app) = state.as_mut() else {
+                        return false;
+                    };
+                    if !app.input.as_ref().is_some_and(|i| i.hwnd == msg.hwnd) {
+                        return false;
+                    }
+                    app.end_edit(msg.wParam == 13);
+                    SetFocus(hwnd);
+                    true
+                })
+            {
+                continue;
+            }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -1321,9 +1576,9 @@ unsafe fn test_step(app: &mut App) {
     };
     if std::env::var_os("RECLIP_SEEK_TEST").is_some() {
         match at {
-            1 => click(196, 550),
-            4 => click(59, 662),
-            5 => click(523, 662),
+            1 => click(146, 228),
+            4 => click(708, 561),
+            5 => click(559, 682),
             10 | 16 | 21 => {
                 if let Some(p) = &mut app.player {
                     p.tick();
@@ -1339,13 +1594,13 @@ unsafe fn test_step(app: &mut App) {
                 }
             }
             11 => {
-                PostMessageW(app.hwnd, WM_LBUTTONDOWN, 1, 523 + (662 << 16));
-                PostMessageW(app.hwnd, WM_MOUSEMOVE, 1, 701 + (608 << 16));
-                PostMessageW(app.hwnd, WM_LBUTTONUP, 0, 820 + (608 << 16));
+                PostMessageW(app.hwnd, WM_LBUTTONDOWN, 1, 559 + (682 << 16));
+                PostMessageW(app.hwnd, WM_MOUSEMOVE, 1, 789 + (608 << 16));
+                PostMessageW(app.hwnd, WM_LBUTTONUP, 0, 925 + (608 << 16));
             }
-            17 => click(267, 662),
-            22 => click(59, 662),
-            23 => click(523, 662),
+            17 => click(244, 682),
+            22 => click(708, 561),
+            23 => click(559, 682),
             29 => {
                 if let Some(p) = &mut app.player {
                     p.tick();
@@ -1361,8 +1616,104 @@ unsafe fn test_step(app: &mut App) {
         }
         return;
     }
+    if std::env::var_os("RECLIP_STUDIO_DEMO").is_some() {
+        match at {
+            2 => click(140, 228),
+            6 => {
+                if let Some(p) = &mut app.player {
+                    p.pause();
+                    p.mute();
+                }
+            }
+            7 => {
+                click(401, 682);
+            }
+            8 => {
+                PostMessageW(app.hwnd, WM_LBUTTONDOWN, 1, 34 + (680 << 16));
+                PostMessageW(app.hwnd, WM_LBUTTONUP, 0, 207 + (672 << 16));
+            }
+            9 => {
+                PostMessageW(app.hwnd, WM_LBUTTONDOWN, 1, 1086 + (680 << 16));
+                PostMessageW(app.hwnd, WM_LBUTTONUP, 0, 881 + (672 << 16));
+            }
+            10 => {
+                app.target = 2;
+                click(791, 682);
+            }
+            12 => {
+                if let Some(p) = &app.player {
+                    println!(
+                        "Studio: trim {:.2}–{:.2}, at {:.2}, waveform={}, thumbs={}",
+                        p.from,
+                        p.to,
+                        p.position,
+                        app.wave.len(),
+                        app.thumbs.len()
+                    );
+                    if p.from > 9.
+                        && p.from < 11.
+                        && p.to > 47.
+                        && p.to < 49.
+                        && (p.position - 43.2).abs() < 0.2
+                        && app.wave.len() == 320
+                        && app.thumbs.len() == 3
+                    {
+                        // Capture the entire native test window, including MFPlay.
+                        let hwnd = app.hwnd as usize;
+                        thread::spawn(move || {
+                            #[link(name = "user32")]
+                            extern "system" {
+                                fn PrintWindow(hwnd: HWND, dc: HDC, flags: u32) -> i32;
+                            }
+                            let mut pic = Canvas::new(1120, 826).unwrap();
+                            if PrintWindow(hwnd as HWND, pic.dc, 3) != 0 {
+                                // MFPlay owns the video rectangle. Ask the parent
+                                // to paint its own pixels around that child HWND.
+                                let (x, y, w, h) = SCREEN;
+                                ExcludeClipRect(pic.dc, x, y, x + w, y + h);
+                                SendMessageW(hwnd as HWND, WM_PRINTCLIENT, pic.dc as usize, 0);
+                                GdiFlush();
+                                pic.write("rc-studio-window.png");
+                            }
+                        });
+                        fs::write(config::data_dir().join("edited"), b"ok").unwrap();
+                    }
+                }
+            }
+            13 => click(686, 99),
+            14 => click(647, 99),
+            15 => {
+                if let Some(edit) = &app.input {
+                    SetWindowTextW(edit.hwnd, wide("Studio renamed").as_ptr());
+                    PostMessageW(edit.hwnd, WM_KEYDOWN, 13, 0);
+                }
+            }
+            16 => click(132, 143),
+            17 => {
+                if let Some(edit) = &app.input {
+                    SetWindowTextW(edit.hwnd, wide("renamed").as_ptr());
+                    PostMessageW(edit.hwnd, WM_KEYDOWN, 13, 0);
+                }
+            }
+            18 => {
+                if app.clips.len() == 1
+                    && app.clips[0].name == "Studio renamed"
+                    && !app.catalog.get(&app.clips[0].path).favorite
+                {
+                    fs::write(config::data_dir().join("filtered"), b"ok").unwrap();
+                }
+                app.closing = true;
+                PostMessageW(app.hwnd, WM_CLOSE, 0, 0);
+            }
+            _ => {}
+        }
+        return;
+    }
     match at {
-        0 => click(150, 290),
+        0 => click(519, 31),
+        3 => {
+            PostMessageW(app.hwnd, WM_HOTKEY, (ID + 3) as usize, 0);
+        }
         4 => click(1086, 33),
         6 => {
             if app.session.is_some() && app.bound && IsWindowVisible(app.hwnd) == 0 {
@@ -1373,8 +1724,8 @@ unsafe fn test_step(app: &mut App) {
             }
         }
         9 => restore(app.hwnd),
-        11 => click(150, 290),
-        13 => click(554, 36),
+        11 => click(515, 32),
+        13 => click(223, 100),
         15 => {
             if let Some(c) = &mut app.canvas {
                 c.write("rc-library.png");
@@ -1386,10 +1737,10 @@ unsafe fn test_step(app: &mut App) {
                 c.write("rc-player.png");
             }
             if app.player.as_ref().is_some_and(|p| p.position > 0.05) {
-                click(160, 728);
+                click(120, 741);
             }
         }
-        19 => click(942, 727),
+        19 => click(998, 740),
         24 => app.action(Tab(2), 0),
         25 => click(305, 115),
         26 => {

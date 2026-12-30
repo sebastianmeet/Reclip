@@ -1,4 +1,4 @@
-# Reclip 2 · Rust · Windows 10 x64
+# Reclip Studio 3 · Rust · Windows 10 x64
 
 [English instructions](README.md) · [Descărcări](https://github.com/sebastianmeet/Reclip/releases)
 
@@ -16,10 +16,10 @@
 
 1. Extrage arhiva completă și deschide `Reclip.exe`. Păstrează folderul `tools` lângă executabil.
 2. În **Setări**, verifică ecranul înregistrat, sunetul și scurtătura. Pentru accelerare video, lasă **Codificator → Automat**.
-3. Apasă **Pornește captura**, apoi minimizează fereastra. Joacă-te și apasă combinația afișată lângă **Salvează clip** când vrei să păstrezi ultimele secunde.
-4. Dă dublu clic pe pictograma verde de lângă ceas. Găsești clipurile în **Clipuri → Deschide folderul**. Meniul pictogramei, deschis cu clic dreapta, oferă și comenzile de pornire, oprire și salvare.
+3. Apasă **Pornește captura**, apoi minimizează fereastra. Săgeata de lângă **Salvează clip** afișează comenzile rapide.
+4. Dă dublu clic pe pictograma Reclip de lângă ceas. Pictograma de folder deasupra bibliotecii deschide directorul clipurilor. Meniul de lângă ceas oferă și comenzi de pornire, oprire și salvare.
 
-Dacă ai folosit prima versiune, Reclip 2 citește la început preferințele din `%LOCALAPPDATA%\Reclip\setari.json`. Modificările ulterioare sunt salvate separat în `rust.json`. Clipurile existente din folderul selectat rămân accesibile. La prima utilizare pe un sistem fără setări, valorile inițiale sunt F8, 30 de secunde, 60 FPS, sunetul sistemului activat și microfonul oprit.
+Reclip Studio preia setările din `%LOCALAPPDATA%\Reclip\rust.json`. Dacă ai folosit doar prima versiune, citește preferințele din `setari.json`. Clipurile existente din folderul selectat rămân accesibile. La prima utilizare pe un sistem fără setări, valorile inițiale sunt F8, 30 de secunde, 60 FPS, sunetul sistemului activat și microfonul oprit.
 
 ## Ce se înregistrează
 
@@ -31,7 +31,7 @@ La repornirea Discord poate apărea o scurtă pauză audio. În acest mod, Windo
 - Aplicația păstrează pe disc sau în RAM un interval mobil. În **Setări → Durată clip** poți alege 15, 30 sau 45 de secunde, 1 minut, 1 minut și 30 de secunde, 2 minute, 5 minute sau 10 minute. Dacă apeși scurtătura înainte să se strângă întreaga durată, se salvează partea disponibilă. Captura continuă în timpul salvării.
 - Oprirea capturii, blocarea Windows sau închiderea aplicației șterge istoricul nesalvat. Minimizarea îl păstrează.
 - Clipurile sunt fișiere MP4 locale cu video H.264 și audio AAC când este activat. Fișierul poate include cadre anterioare începutului vizibil, necesare decodării primului grup de imagini. Pentru a îndepărta complet o secvență privată exportă un decupaj.
-- Reclip mixează sunetul în blocuri mici la export. Clipurile rămân pe calculator.
+- Reclip mixează sunetul în blocuri mici la export. Clipurile rămân pe calculator până când alegi să le distribui.
 
 ## Istoric pe SSD
 
@@ -41,9 +41,27 @@ Reclip scrie segmente temporare video și audio în `%LOCALAPPDATA%\Reclip\temp-
 
 La 12 Mbps susținuți cu sunet stereo, aplicația scrie aproximativ 6,1 GB pe oră, plus clipurile salvate. Păstrează spațiu liber pentru export. Dacă discul nu ține pasul, captura se oprește cu avertisment. Aplicația folosește în continuare RAM pentru procesare, index și blocurile în lucru. Windows poate păstra date în cache.
 
-## Redare și decupare
+## Studio: marcaje, redare și decupare
 
-Deschide un clip. Apasă pe bara de redare și alege **Început**, apoi repetă pentru **Sfârșit** și apasă **Salvează decupaj**. Se creează o copie, iar originalul rămâne intact. Folosește `Spațiu` pentru pauză și `Esc` pentru a reveni la bibliotecă.
+- Scurtătura existentă păstrează tot istoricul configurat. `Ctrl+Shift+2` salvează până la două minute, `Ctrl+Shift+3` până la 30 de secunde. Pentru a folosi toate duratele, setează istoricul la 10 minute. Oprește captura pentru schimbarea tastelor în **Setări → Scurtături globale**. Selectează o acțiune și apasă combinația dorită. Delete dezactivează o comandă secundară.
+- Apasă `Ctrl+Shift+4` în joc. Salvează înainte ca momentul să iasă din istoric. În clip, apasă pe marcajul auriu sau folosește săgețile de lângă Redare pentru a ajunge direct la fază.
+- Caută cu `Ctrl+F`, apasă pe stea pentru favorite sau pe creion pentru a edita titlul. `Enter` confirmă, `Esc` anulează. Titlurile, favoritele și marcajele se păstrează local în `%LOCALAPPDATA%\Reclip\studio.json`. Numele fișierelor MP4 rămân neschimbate.
+- Deschide un clip din bibliotecă. Pe bara de timp apare forma de undă a sunetului. Trage de capetele mov sau folosește **Început** și **Sfârșit** la poziția curentă. **Exportă selecția** creează o copie. `Spațiu` pune pauză, `Esc` închide playerul.
+- Pentru chat, alege o țintă de 10, 25 sau 50 MB. După export, apasă **Copiază exportul** și apoi `Ctrl+V` într-un chat care acceptă fișiere. Reclip poate reduce calitatea, rezoluția și numărul de cadre pe secundă. Verifică dimensiunea înainte de salvare. Dacă nu încape, scurtează intervalul sau alege o țintă mai mare. **Fără limită** păstrează o calitate mai ridicată.
+- Primești avertismente dacă nu mai sosesc cadre, dacă Reclip trece automat la procesor sau dacă pe unul dintre discurile active rămân sub 3 GiB liberi. Afișarea notificărilor lângă ceas depinde de Windows. Reclip nu șterge clipuri salvate pentru a elibera spațiu.
+
+## YouTube · Nelistat
+
+**Fără configurare:** deschide clipul, apoi **YouTube → YouTube Studio · copiază calea fișierului**. În selectorul de fișiere din browser apasă `Ctrl+V`, confirmă fișierul, alege **Nelistat** și copiază linkul din Studio. Pentru o selecție, exportă mai întâi copia și deschide-o în bibliotecă.
+
+**Încărcare directă:**
+
+1. Activează [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com) în proiectul tău Google Cloud. Configurează consimțământul în Google Auth Platform și adaugă contul tău la utilizatori de test, dacă este cazul. Creează un client OAuth de tip **Desktop app** și descarcă fișierul JSON.
+2. În **Setări → Configurare YouTube**, importă fișierul JSON. Păstrează-l privat. La prima încărcare aprobă accesul `youtube.upload` în browser. Reclip folosește protecția Windows DPAPI pentru datele clientului și tokenul de reînnoire în `%LOCALAPPDATA%\Reclip\youtube.bin`. Poți șterge conexiunea locală din Setări și revoca accesul din [contul Google](https://myaccount.google.com/connections).
+3. Apasă **YouTube → Încarcă nelistat și copiază linkul**, verifică titlul și intervalul, apoi confirmă. Pentru o selecție se creează o copie locală. Trimiterea întregului fișier poate include și cadrele ascunse necesare decodării. Exportă întâi o copie ca să le excluzi.
+4. După ce YouTube confirmă vizibilitatea **Nelistat**, Reclip copiază linkul și îl afișează jos în această sesiune. Oricine primește linkul poate vedea clipul și trimite linkul mai departe. Procesarea poate dura. Apasă pe progres pentru anulare.
+
+Google poate limita încărcările API ale proiectelor neverificate la **Privat**. În acest caz, Reclip afișează avertismentul și poți deschide YouTube Studio pentru a verifica vizibilitatea. Aplicația nu include un client OAuth sau un cont Google. [Detalii API](https://developers.google.com/youtube/v3/docs/videos/insert).
 
 ## Performanță
 

@@ -124,26 +124,6 @@ impl<T: Pod + Send + Sync> Store<T> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sealed_and_live_segments() {
-        let mut store = Store::<i16>::new(8, Arc::new(|| panic!("disk failure")));
-        let first = store.put(&[1, 2]);
-        let mut reader = Reader::default();
-        assert_eq!(reader.read(&first).unwrap(), &[1, 2]);
-        let second = store.put(&[3, 4, 5]);
-        let last = store.put(&[6]);
-        let Store { tx, .. } = store;
-        drop(tx);
-        assert_eq!(reader.read(&second).unwrap(), &[3, 4, 5]);
-        assert_eq!(reader.read(&last).unwrap(), &[6]);
-        assert_eq!(reader.read(&first).unwrap(), &[1, 2]);
-    }
-}
-
 // Each export streams one segment per track at a time.
 #[derive(Default)]
 pub struct Reader<T> {
@@ -174,5 +154,25 @@ impl<T: Pod> Reader<T> {
                 Ok(&self.buf[*offset..end])
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sealed_and_live_segments() {
+        let mut store = Store::<i16>::new(8, Arc::new(|| panic!("disk failure")));
+        let first = store.put(&[1, 2]);
+        let mut reader = Reader::default();
+        assert_eq!(reader.read(&first).unwrap(), &[1, 2]);
+        let second = store.put(&[3, 4, 5]);
+        let last = store.put(&[6]);
+        let Store { tx, .. } = store;
+        drop(tx);
+        assert_eq!(reader.read(&second).unwrap(), &[3, 4, 5]);
+        assert_eq!(reader.read(&last).unwrap(), &[6]);
+        assert_eq!(reader.read(&first).unwrap(), &[1, 2]);
     }
 }

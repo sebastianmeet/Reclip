@@ -11,10 +11,12 @@ mod ring;
 mod session;
 mod startup;
 mod storage;
+mod studio;
 #[cfg(test)]
 mod tests;
 mod ui;
 mod view;
+mod youtube;
 fn main() {
     ui::run();
 }

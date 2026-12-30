@@ -12,7 +12,7 @@ cargo test --release --locked
 .\package.ps1 -Ffmpeg (Get-Command ffmpeg.exe).Source
 ```
 
-Set `WINDRES` to an absolute path if your resource compiler has a different name. The packaging script reads license notices from `CARGO_HOME` and `RUSTUP_HOME`. It creates `Reclip-Rust` and application and source ZIPs in the parent directory. Run `Reclip-Rust\Reclip.exe` with `tools\ffmpeg.exe` in place. Review GPL redistribution requirements, including access to corresponding FFmpeg source, before distributing the package.
+Set `WINDRES` to an absolute path if your resource compiler has a different name. The packaging script reads license notices from `CARGO_HOME` and `RUSTUP_HOME`. It creates `Reclip-Rust` and application and source ZIPs in the parent directory. Pass `-OutputRoot <staging-directory>` when the installed copy is running. Run `Reclip-Rust\Reclip.exe` with `tools\ffmpeg.exe` in place. Review GPL redistribution requirements, including access to corresponding FFmpeg source, before distributing the package.
 
 ## Optional tests
 
@@ -23,6 +23,8 @@ cargo test --release -- --ignored hardware_pattern --nocapture
 cargo test --release -- --ignored ui_session --nocapture
 cargo test --release -- --ignored bench_desktop --nocapture
 cargo test --release -- --ignored desktop_switch --nocapture
+cargo test --release -- --ignored seek_slider --nocapture
+cargo test --release -- --ignored chat_export --nocapture
 cargo test --release -- --ignored full_replay_motion --nocapture
 cargo test --release -- --ignored disk_export --nocapture
 cargo test --release -- --ignored discord_probe --nocapture
@@ -30,6 +32,9 @@ cargo test --release -- --ignored discord_probe --nocapture
 
 - `hardware_pattern` encodes a red and green test frame and verifies export, thumbnail generation and trimming.
 - `ui_session` uses a temporary profile, synthetic video and no audio input. It checks tray capture, saving, playback, trimming and language selection.
+- `seek_slider` tests paused and playing seeks and dragging beyond the track. `chat_export` re-encodes a synthetic source at three size ceilings, verifies duration and decodes both tracks.
+- `studio_ui` expects `RECLIP_STUDIO_DEMO` to point at an isolated fixture directory holding `0.mp4` (a 60-second synthetic clip with audio), `1.mp4` and `2.mp4`. It checks dragging both handles, a marker jump, favorites, search and title editing. The English README screenshot uses `PrintWindow` on this native test window including its MFPlay child. No desktop pixels or real clip names are needed.
+- The standard suite includes a mock YouTube transport, Windows DPAPI round trip and PKCE interoperability test. It needs no Google credentials and never publishes anything. A real API integration test requires an authorized channel and a separate explicit upload decision.
 - `bench_desktop` captures the primary display and system audio briefly in memory without exporting.
 - `desktop_switch` captures the primary display in memory, simulates DXGI access loss and four seconds of access denial, then verifies fresh desktop frames, a continuous encoder clock and retained history. It does not open a UAC prompt or save the desktop.
 - `disk_export` feeds repeated synthetic H.264 groups and two PCM tracks into disk storage faster than real time. It checks ten-minute export, segment retention and cleanup without recording the desktop.

@@ -31,6 +31,8 @@ pub struct Settings {
     pub folder: PathBuf,
     pub virtual_key: u32,
     pub modifiers: u32,
+    // (virtual key, modifiers): two minutes, thirty seconds, mark.
+    pub extra_keys: [(u32, u32); 3],
 }
 
 impl Default for Settings {
@@ -56,6 +58,7 @@ impl Default for Settings {
                 .join("Reclip"),
             virtual_key: 0x77,
             modifiers: 0,
+            extra_keys: [(50, 6), (51, 6), (52, 6)],
         }
     }
 }
@@ -144,6 +147,11 @@ impl Settings {
             s.virtual_key = 119;
             s.modifiers = 0;
         }
+        for (key, mods) in &mut s.extra_keys {
+            if *key > 254 || *mods > 7 || (*mods & 3 == 0 && !(112..=122).contains(key)) {
+                *key = 0;
+            }
+        }
         s
     }
     pub fn save(&self) -> std::io::Result<()> {
@@ -154,5 +162,17 @@ impl Settings {
     }
     pub fn key(&self) -> String {
         key_name(self.virtual_key, self.modifiers)
+    }
+    pub fn shortcuts(&self) -> [(u32, u32); 4] {
+        let [long, short, mark] = self.extra_keys;
+        [(self.virtual_key, self.modifiers), long, short, mark]
+    }
+    pub fn shortcut(&self, i: usize) -> String {
+        let (key, mods) = self.shortcuts()[i];
+        if key == 0 {
+            "—".into()
+        } else {
+            key_name(key, mods)
+        }
     }
 }

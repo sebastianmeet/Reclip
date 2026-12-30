@@ -251,7 +251,7 @@ impl Encoder {
         let ts = |n: u64| (10_000_000 * n / self.fps as u64) as i64;
         sample.SetSampleTime(ts(self.sent))?;
         sample.SetSampleDuration(ts(self.sent + 1) - ts(self.sent))?;
-        if self.sent % self.fps as u64 == 0 {
+        if self.sent.is_multiple_of(self.fps as u64) {
             if let Some(codec) = &self.codec {
                 let _ = codec.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &VARIANT::from(1u32));
             }
@@ -567,6 +567,7 @@ pub(crate) enum Source {
 // Keep the encoder, GPU surfaces and media clock alive during that interval.
 struct Desktop {
     dup: Option<IDXGIOutputDuplication>,
+    adapter: IDXGIAdapter,
     acquired: bool,
     fresh: bool,
     retry: Instant,
@@ -578,7 +579,6 @@ struct Desktop {
 impl Desktop {
     unsafe fn acquire(
         &mut self,
-        adapter: &IDXGIAdapter,
         device: &ID3D11Device,
         screen: &Screen,
         ctx: &ID3D11DeviceContext,
@@ -594,7 +594,10 @@ impl Desktop {
             if self.simulate && (90..330).contains(&sent) {
                 return Err(E_ACCESSDENIED.into());
             }
-            let target = adapter.EnumOutputs(screen.index)?.cast::<IDXGIOutput1>()?;
+            let target = self
+                .adapter
+                .EnumOutputs(screen.index)?
+                .cast::<IDXGIOutput1>()?;
             let desc = target.GetDesc()?;
             let bounds = desc.DesktopCoordinates;
             if String::from_utf16_lossy(&desc.DeviceName).trim_end_matches('\0') != screen.name
@@ -700,12 +703,12 @@ pub(crate) fn run_inner(
         let _ = ctx
             .cast::<ID3D11Multithread>()?
             .SetMultithreadProtected(true);
-        let adapter = device.cast::<IDXGIDevice>()?.GetAdapter()?;
         let use_desktop = kind == Source::Desktop;
         #[cfg(test)]
         let use_desktop = use_desktop || kind == Source::DesktopSwitch;
         let mut desktop = Desktop {
             dup: None,
+            adapter: device.cast::<IDXGIDevice>()?.GetAdapter()?,
             acquired: false,
             fresh: true,
             retry: Instant::now(),
@@ -855,15 +858,7 @@ pub(crate) fn run_inner(
                 return Err(error("Codificatorul video a rămas în urmă."));
             }
             let changed = if use_desktop {
-                match desktop.acquire(
-                    &adapter,
-                    &device,
-                    screen,
-                    &ctx,
-                    &source,
-                    &mut cursor,
-                    encoder.sent,
-                ) {
+                match desktop.acquire(&device, screen, &ctx, &source, &mut cursor, encoder.sent) {
                     Ok(changed) => changed,
                     Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => false,
                     Err(e) if desktop.recover(&e, have_image) => {

@@ -1,10 +1,11 @@
 param(
     [string] $Ffmpeg = (Get-Command ffmpeg.exe -ErrorAction Stop).Source,
+    [string] $OutputRoot = (Split-Path $PSScriptRoot),
     [switch] $SkipBuild,
     [switch] $NoZip
 )
 $ErrorActionPreference = "Stop"
-$root = Split-Path $PSScriptRoot
+$root = [IO.Path]::GetFullPath($OutputRoot)
 $out = Join-Path $root 'Reclip-Rust'
 $legal = Join-Path $out 'licenses'
 $tools = Join-Path $out 'tools'
@@ -47,10 +48,18 @@ if (!$NoZip) {
     $zip = Join-Path $root 'Reclip-Rust-Windows10-x64.zip'
     $sources = Join-Path $root 'Reclip-Rust-source.zip'
     # Explicit file lists keep local clips, logs and build caches out of releases.
-    tar.exe -a -cf $zip -C $root Reclip-Rust/Reclip.exe Reclip-Rust/Instructiuni.txt Reclip-Rust/Instructions.txt Reclip-Rust/tools/ffmpeg.exe Reclip-Rust/licenses
+    $licenses = @('FFmpeg-GPLv3.txt', 'FFmpeg-source-and-config.txt', 'Rust-components.txt')
+    if ($doc) { $licenses += 'COPYRIGHT-library.html' }
+    $notices = @($licenses | ForEach-Object { "Reclip-Rust/licenses/$_" })
+    tar.exe -a -cf $zip -C $root Reclip-Rust/Reclip.exe Reclip-Rust/Instructiuni.txt Reclip-Rust/Instructions.txt Reclip-Rust/tools/ffmpeg.exe @notices
     if ($LASTEXITCODE) { throw 'Could not package the application' }
     $project = Split-Path $PSScriptRoot -Leaf
-    tar.exe -a -cf $sources -C $root "$project/src" "$project/assets" "$project/build.rs" "$project/Cargo.toml" "$project/Cargo.lock" "$project/README.md" "$project/README.ro.md" "$project/DEVELOPMENT.md" "$project/package.ps1"
+    $parent = Split-Path $PSScriptRoot
+    $code = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -File -Filter '*.rs' -Recurse | ForEach-Object {
+        $_.FullName.Substring($parent.Length + 1).Replace('\', '/')
+    })
+    $images = @('app.manifest','app.rc','Reclip.ico','saved.wav','landscape.png','reclip-home.png') | ForEach-Object { "$project/assets/$_" }
+    tar.exe -a -cf $sources -C $parent @code @images "$project/build.rs" "$project/Cargo.toml" "$project/Cargo.lock" "$project/README.md" "$project/README.ro.md" "$project/DEVELOPMENT.md" "$project/package.ps1"
     if ($LASTEXITCODE) { throw 'Could not package the source' }
     Get-FileHash -Path $zip,$sources -Algorithm SHA256
 }

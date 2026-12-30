@@ -73,8 +73,17 @@ impl Track {
             },
         });
     }
+    #[cfg(test)]
     pub fn snapshot(&self) -> Vec<Chunk> {
-        let mut result: Vec<_> = self.queue.iter().cloned().collect();
+        self.since(0)
+    }
+    pub fn since(&self, time: i64) -> Vec<Chunk> {
+        // Retain the chunk straddling the first video sample.
+        let first = self
+            .queue
+            .partition_point(|v| v.start < to_samples(time))
+            .saturating_sub(1);
+        let mut result: Vec<_> = self.queue.range(first..).cloned().collect();
         // Include the last partial verification interval even on a quick save.
         if !self.pending.is_empty() && crate::process_audio::discord().ok() == Some(self.target) {
             result.extend(self.pending.iter().map(|(start, data)| Chunk {
@@ -126,7 +135,9 @@ pub fn write_mix(
                             .copy_from_slice(&samples[src * 2..(src + n) * 2]);
                     } else {
                         for (pair, &sample) in pcm[dst * 2..(dst + n) * 2]
-                            .chunks_exact_mut(2)
+                            .as_chunks_mut::<2>()
+                            .0
+                            .iter_mut()
                             .zip(&samples[src..src + n])
                         {
                             pair[0] = pair[0].saturating_add(sample);
@@ -340,7 +351,9 @@ fn discord_probe() {
     )
     .unwrap();
     let peak = data
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs())
         .max()
         .unwrap();
@@ -363,7 +376,7 @@ fn discord_probe() {
             for chunk in bytes.chunks(4800 * 4) {
                 let mut re = 0.;
                 let mut im = 0.;
-                for (i, p) in chunk.chunks_exact(4).enumerate() {
+                for (i, p) in chunk.as_chunks::<4>().0.iter().enumerate() {
                     let v = i16::from_le_bytes([p[0], p[1]]) as f64;
                     let (sin, cos) = (std::f64::consts::TAU * freq * i as f64 / 48000.).sin_cos();
                     re += v * cos;

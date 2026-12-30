@@ -66,7 +66,7 @@ fn streamed_audio_over_block_boundary() {
     };
     audio::write_mix(&mut data, 0, 60, 60, &[system], &[mic]).unwrap();
     assert_eq!(data.len(), 192000);
-    for (i, s) in data.chunks_exact(4).enumerate() {
+    for (i, s) in data.as_chunks::<4>().0.iter().enumerate() {
         let expected = match i {
             8190..8210 => -50,
             47800.. => 0,
@@ -128,10 +128,24 @@ fn ten_minute_setting_roundtrip() {
     std::env::set_var("LOCALAPPDATA", &root);
     let settings = config::Settings {
         seconds: 600,
+        virtual_key: 49,
+        modifiers: 6,
         ..Default::default()
     };
     settings.save().unwrap();
-    assert_eq!(config::Settings::load().seconds, 600);
+    let file = config::data_dir().join("rust.json");
+    let mut legacy = serde_json::to_value(&settings).unwrap();
+    legacy.as_object_mut().unwrap().remove("ExtraKeys");
+    std::fs::write(&file, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    let mut upgraded = config::Settings::load();
+    assert_eq!(upgraded.seconds, 600);
+    assert_eq!(upgraded.shortcuts(), [(49, 6), (50, 6), (51, 6), (52, 6)]);
+    upgraded.extra_keys = [(0, 0), (116, 0), (83, 2)];
+    upgraded.save().unwrap();
+    let saved = config::Settings::load();
+    assert_eq!(saved.shortcuts(), upgraded.shortcuts());
+    assert_eq!(saved.shortcut(2), "F5");
+    assert_eq!(saved.shortcut(3), "Ctrl+S");
     match old {
         Some(v) => std::env::set_var("LOCALAPPDATA", v),
         None => std::env::remove_var("LOCALAPPDATA"),
@@ -142,10 +156,12 @@ fn ten_minute_setting_roundtrip() {
 #[test]
 #[ignore]
 fn hardware_pattern() {
-    let mut cfg = config::Settings::default();
-    cfg.folder = std::env::temp_dir()
-        .join("opencode")
-        .join("reclip-rust-test");
+    let cfg = config::Settings {
+        folder: std::env::temp_dir()
+            .join("opencode")
+            .join("reclip-rust-test"),
+        ..Default::default()
+    };
     let d = gpu::screens().unwrap().remove(0);
     let mut ring = ring::Ring::new(3, 60, 12);
     let time = Instant::now();
@@ -410,6 +426,53 @@ fn seek_slider() {
 
 #[test]
 #[ignore]
+fn studio_ui() {
+    let input = std::path::PathBuf::from(
+        std::env::var_os("RECLIP_STUDIO_DEMO")
+            .expect("Set RECLIP_STUDIO_DEMO to the synthetic fixture directory"),
+    );
+    let root = std::env::temp_dir()
+        .join("opencode")
+        .join(format!("studio-ui-{}", std::process::id()));
+    std::env::set_var("LOCALAPPDATA", &root);
+    std::env::set_var("RECLIP_TEST_PATTERN", "1");
+    let cfg = config::Settings {
+        folder: root.join("clips"),
+        disk_cache: true,
+        english: true,
+        seconds: 600,
+        ..Default::default()
+    };
+    std::fs::create_dir_all(&cfg.folder).unwrap();
+    cfg.save().unwrap();
+    let mut cat = studio::Catalog::load(config::data_dir().join("studio.json"));
+    for (i, title) in ["Final corner", "Emerald valley", "The crossing"]
+        .iter()
+        .enumerate()
+    {
+        let path = cfg
+            .folder
+            .join(format!("Reclip_2026-12-2{}_20-43-21-015.mp4", 9 - i));
+        std::fs::copy(input.join(format!("{i}.mp4")), &path).unwrap();
+        cat.set(
+            &path,
+            studio::Details {
+                title: title.to_string(),
+                favorite: i == 0,
+                marks: vec![17_000, 43_200],
+            },
+        )
+        .unwrap();
+    }
+    ui::run();
+    for check in ["edited", "filtered"] {
+        assert!(config::data_dir().join(check).exists(), "{check}");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore]
 fn ui_session() {
     let root = std::env::temp_dir()
         .join("opencode")
@@ -433,6 +496,146 @@ fn ui_session() {
     println!("MP4 test: {list:?}");
     assert_eq!(list.len(), 2);
     assert!(list[0].len < list[1].len);
+    let catalog = studio::Catalog::load(config::data_dir().join("studio.json"));
+    assert_eq!(catalog.get(&list[1].path).marks.len(), 1);
+}
+
+#[test]
+fn instant_durations_and_marks() {
+    let mut v = ring::Ring::new(600, 60, 12);
+    assert!(!v.mark());
+    for i in 0..37_825 {
+        let frame: &[u8] = if i % 60 == 0 {
+            &[0, 0, 1, 7, 0, 0, 1, 5]
+        } else {
+            &[0, 0, 1, 1]
+        };
+        v.set_origin(240);
+        v.push(frame).unwrap();
+        if matches!(i, 20 | 2425 | 30625 | 36024 | 36025 | 36625) {
+            assert!(v.mark());
+        }
+    }
+    for (sec, marks) in [
+        (30, vec![0, 10_000]),
+        (120, vec![0, 89_983, 90_000, 100_000]),
+        (600, vec![10_000, 480_000, 569_983, 570_000, 580_000]),
+    ] {
+        let snap = v.last(sec).unwrap();
+        assert_eq!(snap.skip, 25);
+        assert_eq!(snap.length(), sec as usize * 60);
+        assert_eq!(snap.marks_ms, marks);
+        assert_eq!(
+            snap.start,
+            240 + (37825 - sec as i64 * 60) * audio::SECOND / 60
+        );
+    }
+    assert_eq!(v.seconds(), 600.);
+}
+
+#[test]
+fn catalog_and_alerts() {
+    let dir = std::env::temp_dir()
+        .join("opencode")
+        .join(format!("rc-studio-{}", std::process::id()));
+    let file = dir.join("studio.json");
+    let mut list = studio::Catalog::load(file.clone());
+    let c = files::Clip {
+        path: dir.join("Reclip_test.mp4"),
+        date: "29.12.2026".into(),
+        name: "Clip".into(),
+        size: 1,
+        len: 120.,
+    };
+    let d = studio::Details {
+        title: "Cursă pe ploaie".into(),
+        favorite: true,
+        marks: vec![32, 400, 600, 8421],
+    };
+    assert_eq!(d.selection(0.4, 8.421).marks, [0, 200]);
+    list.set(&c.path, d).unwrap();
+    let list = studio::Catalog::load(file);
+    assert!(list
+        .filter(std::slice::from_ref(&c), "CursĂ", true)
+        .first()
+        .unwrap()
+        .name
+        .starts_with("Cursă"));
+    assert!(list.filter(&[c], "absent", false).is_empty());
+    let mut h = studio::Health::default();
+    assert!(h.update(123, false, Some(4 << 30)).is_empty());
+    assert_eq!(h.update(123, true, Some(2 << 30)).len(), 2);
+    assert_eq!(h.update(123, true, None).len(), 1);
+    assert!(h.update(123, true, Some(2 << 30)).is_empty());
+    assert!(h.update(240, false, Some(5 << 30)).is_empty());
+    assert_eq!(h.update(251, false, Some(1 << 30)).len(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+#[ignore]
+fn chat_export() {
+    let dir = std::env::temp_dir()
+        .join("opencode")
+        .join(format!("rc-chat-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("Reclip_2026-12-28_12-45-18-444.mp4");
+    assert!(files::engine()
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=854x480:rate=30",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=620:sample_rate=48000",
+            "-t",
+            "34",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-threads",
+            "2",
+            "-c:a",
+            "aac",
+            "-y"
+        ])
+        .arg(&src)
+        .status()
+        .unwrap()
+        .success());
+    let orig = std::fs::metadata(&src).unwrap().len();
+    assert_eq!(files::waveform(&src, 34., || false).len(), 320);
+    for limit in [10, 25, 50] {
+        let path = files::export(&src, 2.25, 32.25, limit).unwrap();
+        let bytes = std::fs::metadata(&path).unwrap().len();
+        let seconds = files::duration(&path).unwrap();
+        println!("{limit} MB => {bytes} bytes, {seconds:.3} s");
+        assert!(bytes <= limit as u64 * 1_000_000);
+        assert!((seconds - 30.).abs() < 0.08);
+        assert!(files::engine()
+            .arg("-xerror")
+            .arg("-i")
+            .arg(&path)
+            .args(["-map", "0:v", "-map", "0:a", "-f", "null", "-"])
+            .status()
+            .unwrap()
+            .success());
+    }
+    assert_eq!(orig, std::fs::metadata(&src).unwrap().len());
+    assert_eq!(files::library(&dir).len(), 4);
+    let cancel = std::sync::atomic::AtomicBool::new(true);
+    assert_eq!(
+        files::trim_for_upload(&src, 2.25, 32.25, &cancel),
+        Err("Încărcare anulată.")
+    );
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
+    cancel.store(false, std::sync::atomic::Ordering::Release);
+    let selection = files::trim_for_upload(&src, 3.75, 6.25, &cancel).unwrap();
+    assert!((files::duration(&selection).unwrap() - 2.5).abs() < 0.08);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

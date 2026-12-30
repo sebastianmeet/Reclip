@@ -176,10 +176,13 @@ impl Session {
     pub fn finished(&self) -> bool {
         self.stopped.load(Ordering::Acquire)
     }
-    pub fn snapshot(&self) -> Option<Replay> {
-        let video = self.video.lock().unwrap().snapshot()?;
-        let system = self.audio.lock().unwrap().snapshot();
-        let mic = self.mic.lock().unwrap().snapshot();
+    pub fn mark(&self) -> bool {
+        self.video.lock().unwrap().mark()
+    }
+    pub fn snapshot(&self, seconds: u32) -> Option<Replay> {
+        let video = self.video.lock().unwrap().last(seconds)?;
+        let system = self.audio.lock().unwrap().since(video.start);
+        let mic = self.mic.lock().unwrap().since(video.start);
         Some(Replay { video, system, mic })
     }
 }

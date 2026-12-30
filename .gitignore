@@ -5,3 +5,7 @@
 *.log
 rust.json
 setari.json
+client_secret*.json
+youtube*.json
+youtube*.bin
+studio.json

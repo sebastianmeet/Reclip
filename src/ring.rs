@@ -8,6 +8,7 @@ pub struct Video {
     pub skip: usize,
     pub start: i64,
     pub fps: u32,
+    pub marks_ms: Vec<u64>,
 }
 impl Video {
     pub fn length(&self) -> usize {
@@ -18,6 +19,7 @@ pub struct Ring {
     frames: VecDeque<Packet<u8>>,
     pub store: Option<Store<u8>>,
     keys: VecDeque<u64>,
+    marks: VecDeque<u64>,
     native_clock: bool,
     fps: u32,
     max: u64,
@@ -40,6 +42,7 @@ impl Ring {
             frames: VecDeque::with_capacity(((seconds + 2) * fps) as usize),
             store: None,
             keys: VecDeque::new(),
+            marks: VecDeque::new(),
             native_clock: false,
             fps,
             max: (seconds * fps) as u64,
@@ -109,16 +112,48 @@ impl Ring {
         }
         Ok(())
     }
+    pub fn mark(&mut self) -> bool {
+        let Some(frame) = self.count.checked_sub(1) else {
+            return false;
+        };
+        let first = self.count.saturating_sub(self.max);
+        while self.marks.front().is_some_and(|&m| m < first) {
+            self.marks.pop_front();
+        }
+        if self.marks.back() != Some(&frame) {
+            self.marks.push_back(frame);
+        }
+        true
+    }
+    #[cfg(test)]
     pub fn snapshot(&self) -> Option<Video> {
+        self.last(u32::MAX)
+    }
+    pub fn last(&self, seconds: u32) -> Option<Video> {
         if self.seconds() < 0.3 {
             return None;
         }
-        let from = self.count.saturating_sub(self.max);
+        let limit = self.max.min(seconds as u64 * self.fps as u64);
+        if limit == 0 {
+            return None;
+        }
+        let from = self.count.saturating_sub(limit);
+        // Preserve exactly the preceding independent GOP for decoding, even
+        // when the requested duration is shorter than the rolling window.
+        let key = *self.keys.iter().rev().find(|&&v| v <= from)?;
+        let offset = (key - self.keys[0]) as usize;
         Some(Video {
-            frames: self.frames.iter().cloned().collect(),
-            skip: (from - self.keys[0]) as usize,
+            frames: self.frames.range(offset..).cloned().collect(),
+            skip: (from - key) as usize,
             start: self.origin + from as i64 * SECOND / self.fps as i64,
             fps: self.fps,
+            marks_ms: self
+                .marks
+                .iter()
+                .copied()
+                .filter(|&p| p >= from)
+                .map(|p| (p - from) * 1000 / self.fps as u64)
+                .collect(),
         })
     }
 }
